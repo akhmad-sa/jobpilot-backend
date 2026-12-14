@@ -5,6 +5,16 @@ Fase kedua membangun mekanisme otentikasi pengguna serta penyerapan otomatis low
 
 ---
 
+## Pembagian Peran Struktur Resmi Proyek
+
+Untuk mencegah duplikasi direktori dan menjaga batas tanggung jawab yang konsisten hingga Fase 5, struktur proyek diatur sebagai berikut:
+
+* **`/opt/jobpilot/integrations/` (Adapter Layanan Eksternal):** Pusat seluruh kode klien eksternal (`gmail/`, `imap/`, `gemini/`, `smtp/`) yang dipakai bersama (*shared*) oleh layanan `jobpilot-api` dan `jobpilot-worker` tanpa menyentuh model database secara langsung[cite: 3, 10].
+* **`/opt/jobpilot/backend/app/api/v1/` (HTTP Routers Modular):** Berisi endpoint REST API yang dipecah per domain (`auth/`, `integrations/`, `ingestion/`, `health.py`) dan diagregasi pada `router.py`.
+* **`/opt/jobpilot/backend/app/services/` (Business Logic & DB Orchestration):** Tempat orkestrasi logika bisnis internal seperti pembersihan HTML, filter label/keyword, perhitungan `dedup_hash`, dan pemrosesan evaluasi AI[cite: 3].
+
+---
+
 ## Langkah Teknis
 
 1. **Lapisan Enkripsi Otomatis & Otentikasi Dasar (`backend/app/core/security.py`):**
