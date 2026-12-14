@@ -1,0 +1,37 @@
+#jobpilot docker-compose.override.yml
+services:
+  caddy-local:
+    image: caddy:2.8-alpine
+    container_name: klopi-caddy-local
+    restart: unless-stopped
+    ports:
+      - "80:80"
+      - "443:443"
+    volumes:
+      - ../caddy/Caddyfile.local:/etc/caddy/Caddyfile:ro
+      - caddy_local_data:/data
+      - caddy_local_config:/config
+    networks:
+      - web_network
+
+  jobpilot-api:
+    command: uvicorn app.main:app --host 0.0.0.0 --port 8000 --reload
+    ports:
+      - "8000:8000"
+    volumes:
+      - ./backend/app:/app/app
+      - ./integrations:/app/integrations
+      - ./storage:/app/storage
+      - ./logs:/app/logs
+
+  jobpilot-worker:
+    volumes:
+      - ./backend/app:/app/app
+      - ./workers:/app/workers
+      - ./integrations:/app/integrations
+      - ./storage:/app/storage
+      - ./logs:/app/logs
+
+volumes:
+  caddy_local_data:
+  caddy_local_config:

@@ -1,0 +1,42 @@
+# Environment & Secrets
+.env
+.env.local
+.env.*.local
+.env.backup
+env*.txt
+*.pem
+*.key
+credentials.json
+token.json
+
+# Abaikan semua file .md di seluruh direktori kecuali README.md dan CHANGELOG.md
+*.md
+!README.md
+
+# Kecualikan file .md yang berada langsung di dalam folder doc atau docs
+!doc/*.md
+!docs/*.md
+
+# Kecualikan juga file .md di dalam sub-folder doc atau docs (opsional)
+!doc/**/*.md
+!docs/**/*.md
+
+# Runtime Data (Keep folder structure via .gitkeep)
+storage/resumes/*
+!storage/resumes/.gitkeep
+storage/generated_documents/*
+!storage/generated_documents/.gitkeep
+storage/attachments/*
+!storage/attachments/.gitkeep
+logs/*
+!logs/.gitkeep
+backups/*
+!backups/.gitkeep
+
+# Python
+__pycache__/
+*.py[cod]
+*$py.class
+.venv/
+venv/
+.pytest_cache/

@@ -1,0 +1,28 @@
+# --- Core API & Server (Fase 1) ---
+fastapi==0.115.6
+uvicorn[standard]==0.34.0
+pydantic==2.10.4
+pydantic-settings==2.7.1
+email-validator==2.2.0
+python-multipart==0.0.20
+
+# --- Database & Vector ORM (Fase 1) ---
+sqlalchemy[asyncio]==2.0.36
+asyncpg==0.30.0
+pgvector==0.3.6
+alembic==1.14.0
+
+# --- Security, Enkripsi & Auth (Fase 2 & Fase 5) ---
+cryptography==44.0.0
+pyjwt==2.10.1
+passlib[bcrypt]==1.7.4
+bcrypt==4.0.1
+
+# --- HTTP Client & Email Ingestion (Fase 2 & Fase 3) ---
+httpx==0.28.1
+beautifulsoup4==4.12.3
+
+# --- Resume Parsing & Document Generation (Fase 3 & Fase 4) ---
+pypdf==5.1.0
+python-docx==1.1.2
+markdown==3.7
