@@ -6,8 +6,7 @@ from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.core.config import settings
 from app.core.database import get_db
-from app.api.v1.endpoints import auth, integrations
-
+from app.api.v1.router import api_router
 
 @asynccontextmanager
 async def lifespan(app: FastAPI):
@@ -31,8 +30,8 @@ app.add_middleware(
 )
 
 # Tambahkan setelah inisialisasi FastAPI app & CORSMiddleware:
-app.include_router(auth.router, prefix=settings.API_V1_PREFIX)
-app.include_router(integrations.router, prefix=settings.API_V1_PREFIX)
+app.include_router(api_router, prefix=settings.API_V1_PREFIX)
+
 
 @app.get(f"{settings.API_V1_PREFIX}/health", tags=["System"])
 async def health_check(db: AsyncSession = Depends(get_db)):
