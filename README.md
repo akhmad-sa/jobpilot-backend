@@ -28,7 +28,7 @@
 Pengembangan JobPilot dibagi menjadi lima fase sistematis:
 
 * **Fase 1 :** [Fase 1 — Fondasi Infrastruktur dan Arsitektur Dasar](docs/phase1-infrastructure-architect.md) — Penyediaan lingkungan Docker terisolasi, skema migrasi PostgreSQL + `pgvector`, serta kerangka dasar FastAPI dan Next.js.
-* **Fase 2 :** [Fase 2 — Intelijen Email dan Manajemen Sumber Lowongan](docs/phase2-email-intelligence.md) — Integrasi login Google OAuth2/Email, konektor Gmail & IMAP dengan dukungan label kustom pengguna, deduplikasi lowongan (`dedup_hash`), serta otomasi jadwal n8n.
+* **Fase 2 :** [Fase 2 — Intelijen Email dan Manajemen Sumber Lowongan](docs/phase2-email-intelligence.md) — Arsitektur *Job Board-First & Inbox Opt-In*, konektor direktori modular (`Arbeitnow`, RSS, *Single URL Parser*), login Google OAuth2 bertingkat, konektor Gmail & IMAP terisolasi per `tenant_id` dengan *two-stage consent audit*, deduplikasi (`dedup_hash`), serta otomasi jadwal n8n.
 * **Fase 3 :** [Fase 3 — Engine Evaluasi AI dan Pemrosesan LLM](docs/phase3-ai-evaluation-engine.md) — Ekstraksi CV (PDF/DOCX), pencarian semantik `vector(768)`, serta 3 mekanisme utama LLM (ekstraksi entitas, *matching* berbasis bukti visa, dan generasi dokumen).
 * **Fase 4 :** [Fase 4 — Asisten Pengajuan Lamaran dan Otomasi Alur Kerja](docs/phase4-application-assistant.md) — Pembuatan CV & *Cover Letter* terkustomisasi, alur persetujuan manual (`user_approved`), pelacakan status lamaran, dan notifikasi SMTP/Telegram.
 * **Fase 5 :** [Fase 5 — Peluncuran Private Beta dan Sistem Multi-Tenant](docs/phase5-multi-tenant-beta.md) — Isolasi penuh lintas penyewa (`tenant_id`), kuota penggunaan bulanan, alur *onboarding* pengguna baru, dan uji coba *pilot beta* 5–10 pengguna.
