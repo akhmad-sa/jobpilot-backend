@@ -25,22 +25,28 @@ async def connect_imap_source(
     current_user: User = Depends(get_current_user),
     db: AsyncSession = Depends(get_db),
 ):
-    # 1. Verifikasi bahwa pengguna telah menyetujui modal opt-in consent untuk akses inbox
-    consent_res = await db.execute(
-        select(AuditLog.id)
-        .where(
-            AuditLog.tenant_id == current_user.tenant_id,
-            AuditLog.action == "INBOX_SYNC_CONSENT_GRANTED",
+    # 1. Pastikan pengguna telah mencentang persetujuan pada modal opt-in
+    req_audit = (
+        await db.execute(
+            select(AuditLog)
+            .where(
+                AuditLog.tenant_id == current_user.tenant_id,
+                AuditLog.action.in_(
+                    ["INBOX_SYNC_CONSENT_REQUESTED", "INBOX_SYNC_CONSENT_GRANTED"]
+                ),
+            )
+            .order_by(AuditLog.created_at.desc())
+            .limit(1)
         )
-        .limit(1)
-    )
-    if consent_res.scalar_one_or_none() is None:
+    ).scalar_one_or_none()
+
+    if not req_audit:
         raise HTTPException(
             status_code=403,
-            detail="Persetujuan sinkronisasi kotak masuk (opt-in consent) belum diberikan.",
+            detail="Persetujuan sinkronisasi kotak masuk (opt-in consent) belum diajukan.",
         )
 
-    # 2. Uji koneksi ke server IMAP sebelum menyimpan kredensial
+    # 2. Verifikasi koneksi ke server IMAP terlebih dahulu
     client = ImapIngestionClient(
         host=payload.host,
         port=payload.port,
@@ -53,7 +59,7 @@ async def connect_imap_source(
             detail="Gagal terhubung ke server IMAP. Periksa host, port, atau App Password.",
         )
 
-    # 3. Cegah duplikasi akun IMAP yang sama di dalam workspace pengguna ini
+    # 3. Simpan atau perbarui JobSource IMAP pada tenant_id pengguna
     existing_res = await db.execute(
         select(JobSource).where(
             JobSource.tenant_id == current_user.tenant_id,
@@ -62,10 +68,10 @@ async def connect_imap_source(
             JobSource.config["host"].astext == payload.host,
         )
     )
-    existing = existing_res.scalar_one_or_none()
+    source = existing_res.scalar_one_or_none()
 
-    if existing:
-        old_cfg = dict(existing.config or {})
+    if source:
+        old_cfg = dict(source.config or {})
         old_cfg.update(
             {
                 "provider": "imap",
@@ -75,36 +81,51 @@ async def connect_imap_source(
                 "password": payload.password,
             }
         )
-        existing.source_name = payload.source_name
-        existing.config = old_cfg
-        existing.is_active = True
-        await db.commit()
-        await db.refresh(existing)
-        return {
-            "status": "connected",
-            "source_id": str(existing.id),
-            "source_name": existing.source_name,
-        }
+        source.source_name = payload.source_name
+        source.config = old_cfg
+        source.is_active = True
+    else:
+        source = JobSource(
+            tenant_id=current_user.tenant_id,
+            source_type="imap",
+            source_name=payload.source_name,
+            config={
+                "provider": "imap",
+                "host": payload.host,
+                "port": payload.port,
+                "username": str(payload.username),
+                "password": payload.password,
+                "watch_labels": ["INBOX"],
+                "include_keywords": [],
+                "exclude_keywords": [],
+                "strict_label_only": False,
+            },
+            is_active=True,
+        )
+        db.add(source)
 
-    # 4. Simpan sumber IMAP baru terisolasi pada tenant_id pemilik sesi
-    source = JobSource(
-        tenant_id=current_user.tenant_id,
-        source_type="imap",
-        source_name=payload.source_name,
-        config={
-            "provider": "imap",
-            "host": payload.host,
-            "port": payload.port,
-            "username": str(payload.username),
-            "password": payload.password,
-            "watch_labels": ["INBOX"],
-            "include_keywords": [],
-            "exclude_keywords": [],
-            "strict_label_only": False,
-        },
-        is_active=True,
+    await db.flush()
+
+    # 4. Catat INBOX_SYNC_CONSENT_GRANTED setelah verifikasi IMAP berhasil
+    db.add(
+        AuditLog(
+            tenant_id=current_user.tenant_id,
+            user_id=current_user.id,
+            action="INBOX_SYNC_CONSENT_GRANTED",
+            entity_type="job_source",
+            entity_id=source.id,
+            metadata_={
+                "channel": "imap",
+                "host": payload.host,
+                "username": str(payload.username),
+                "request_audit_id": str(req_audit.id),
+                "consent_version": (req_audit.metadata_ or {}).get(
+                    "consent_version", "v1.0-phase2"
+                ),
+            },
+        )
     )
-    db.add(source)
+
     await db.commit()
     await db.refresh(source)
 

@@ -27,18 +27,21 @@ async def record_inbox_consent(
 ):
     channel = payload.channel.lower().strip()
     if channel not in {"gmail", "imap"}:
-        raise HTTPException(status_code=400, detail="Kanal tidak valid. Gunakan 'gmail' atau 'imap'.")
+        raise HTTPException(
+            status_code=400,
+            detail="Kanal tidak valid. Gunakan 'gmail' atau 'imap'.",
+        )
 
     if not (payload.accepted_readonly_scope and payload.accepted_token_encryption):
         raise HTTPException(
             status_code=400,
-            detail="Seluruh poin persetujuan privasi wajib dicentang sebelum menghubungkan kotak masuk.",
+            detail="Seluruh poin persetujuan privasi wajib dicentang sebelum melanjutkan.",
         )
 
     log_entry = AuditLog(
         tenant_id=current_user.tenant_id,
         user_id=current_user.id,
-        action="INBOX_SYNC_CONSENT_GRANTED",
+        action="INBOX_SYNC_CONSENT_REQUESTED",
         entity_type="job_source",
         metadata_={
             "channel": channel,
@@ -53,12 +56,15 @@ async def record_inbox_consent(
     await db.refresh(log_entry)
 
     response: dict = {
-        "status": "consented",
+        "status": "consent_requested",
         "audit_id": str(log_entry.id),
         "channel": channel,
     }
     if channel == "gmail":
-        state = f"connect:{current_user.tenant_id}:{current_user.id}:{secrets.token_urlsafe(12)}"
+        state = (
+            f"connect:{current_user.tenant_id}:{current_user.id}:"
+            f"{log_entry.id}:{secrets.token_urlsafe(8)}"
+        )
         response["redirect_url"] = GmailAuthService.build_auth_url(state=state)
 
     return response
