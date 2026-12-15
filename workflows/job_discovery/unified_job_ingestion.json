@@ -1,0 +1,130 @@
+{
+  "name": "JobPilot - Unified Job & Email Ingestion Sync",
+  "nodes": [
+    {
+      "parameters": {
+        "rule": {
+          "interval": [
+            {
+              "field": "hours",
+              "hoursInterval": 2
+            }
+          ]
+        }
+      },
+      "id": "schedule-trigger-2h",
+      "name": "Every 2 Hours",
+      "type": "n8n-nodes-base.scheduleTrigger",
+      "typeVersion": 1.2,
+      "position": [240, 300]
+    },
+    {
+      "parameters": {
+        "method": "POST",
+        "url": "http://jobpilot-api:8000/api/v1/ingestion/sync-all",
+        "options": {
+          "timeout": 60000
+        }
+      },
+      "id": "http-sync-all",
+      "name": "Sync All Sources (Email & Directory)",
+      "type": "n8n-nodes-base.httpRequest",
+      "typeVersion": 4.2,
+      "retryOnFail": true,
+      "maxTries": 2,
+      "waitBetweenTries": 10000,
+      "position": [480, 300]
+    },
+    {
+      "parameters": {
+        "conditions": {
+          "options": {
+            "caseSensitive": true,
+            "leftValue": "",
+            "typeValidation": "strict"
+          },
+          "conditions": [
+            {
+              "id": "check-new-jobs",
+              "leftValue": "={{ $json.new_jobs_discovered }}",
+              "rightValue": 0,
+              "operator": {
+                "type": "number",
+                "operation": "gt"
+              }
+            }
+          ],
+          "combinator": "and"
+        }
+      },
+      "id": "if-new-jobs-found",
+      "name": "New Jobs Discovered?",
+      "type": "n8n-nodes-base.if",
+      "typeVersion": 2,
+      "position": [720, 300]
+    },
+    {
+      "parameters": {},
+      "id": "noop-no-new-jobs",
+      "name": "No New Jobs (Idle)",
+      "type": "n8n-nodes-base.noOp",
+      "typeVersion": 1,
+      "position": [960, 400]
+    },
+    {
+      "parameters": {},
+      "id": "noop-ready-for-ai",
+      "name": "Ready for Phase 3 AI Scoring",
+      "type": "n8n-nodes-base.noOp",
+      "typeVersion": 1,
+      "position": [960, 200]
+    }
+  ],
+  "connections": {
+    "Every 2 Hours": {
+      "main": [
+        [
+          {
+            "node": "Sync All Sources (Email & Directory)",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Sync All Sources (Email & Directory)": {
+      "main": [
+        [
+          {
+            "node": "New Jobs Discovered?",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "New Jobs Discovered?": {
+      "main": [
+        [
+          {
+            "node": "Ready for Phase 3 AI Scoring",
+            "type": "main",
+            "index": 0
+          }
+        ],
+        [
+          {
+            "node": "No New Jobs (Idle)",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    }
+  },
+  "settings": {
+    "executionOrder": "v1",
+    "saveDataSuccessExecution": "last",
+    "saveDataErrorExecution": "all"
+  }
+}

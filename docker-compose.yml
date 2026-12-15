@@ -91,9 +91,11 @@ services:
       - N8N_HOST=0.0.0.0
       - N8N_PORT=5678
       - N8N_PROTOCOL=http
+      - NODE_OPTIONS=--max-old-space-size=384
       - EXECUTIONS_DATA_PRUNE=true
       - EXECUTIONS_DATA_MAX_AGE=72
       - N8N_DIAGNOSTICS_ENABLED=false
+      - EXECUTIONS_DATA_SAVE_ON_SUCCESS=none
     volumes:
       - jobpilot_n8n_data:/home/node/.n8n
       - ./workflows:/workflows:ro
