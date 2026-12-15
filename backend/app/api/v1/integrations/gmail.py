@@ -1,97 +1,127 @@
 import secrets
+import traceback
 import uuid
-import httpx
-from fastapi import APIRouter, Depends, HTTPException
+from fastapi import APIRouter, Depends, HTTPException, Query
 from fastapi.responses import RedirectResponse
 from sqlalchemy import select
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.core.config import settings
 from app.core.database import get_db
-from app.core.security import create_access_token, get_password_hash
-from app.models import JobSource, User
-from integrations.gmail import GmailOAuthClient
+from app.core.security import create_access_token, get_password_hash as hash_password
+from app.models import JobSource, Tenant, User
+from integrations.gmail import GmailAuthService
 
 router = APIRouter()
-DEFAULT_TENANT_ID = uuid.UUID("00000000-0000-0000-0000-000000000001")
 
 
 @router.get("/gmail/callback")
 async def gmail_oauth_callback(
-    code: str | None = None,
-    state: str = "login",
-    error: str | None = None,
+    code: str | None = Query(default=None),
+    state: str = Query(default="login"),
+    error: str | None = Query(default=None),
     db: AsyncSession = Depends(get_db),
 ):
     if error or not code:
-        return RedirectResponse(url=f"{settings.FRONTEND_URL}/login?error={error or 'missing_code'}")
-
-    token_data = await GmailOAuthClient.exchange_code(code)
-    access_token = token_data.get("access_token")
-    refresh_token = token_data.get("refresh_token")
-
-    async with httpx.AsyncClient(timeout=15.0) as client:
-        profile_res = await client.get(
-            "https://www.googleapis.com/oauth2/v2/userinfo",
-            headers={"Authorization": f"Bearer {access_token}"},
+        return RedirectResponse(
+            url=f"{settings.FRONTEND_URL}/login?error={error or 'missing_oauth_code'}"
         )
-        profile_res.raise_for_status()
-        profile = profile_res.json()
 
-    email = profile.get("email")
-    full_name = profile.get("name") or email.split("@")[0]
+    # Format state: "login:<nonce>" atau "connect:<tenant_id>:<user_id>:<nonce>"
+    parts = state.split(":")
+    mode = parts[0]
+
+    try:
+        token_data = await GmailAuthService.exchange_code_for_tokens(code)
+        access_token = token_data["access_token"]
+        user_info = await GmailAuthService.get_user_info(access_token)
+    except Exception as exc:
+        raise HTTPException(
+            status_code=400,
+            detail=f"OAuth Google gagal ({settings.GMAIL_REDIRECT_URI}): {exc}",
+        )
+
+    email = user_info.get("email")
     if not email:
-        raise HTTPException(status_code=400, detail="Email tidak ditemukan dari akun Google")
+        raise HTTPException(status_code=400, detail="Email tidak ditemukan dari Google.")
 
-    # Cari atau buat User pada Personal Workspace
-    user_res = await db.execute(select(User).where(User.email == email))
-    user = user_res.scalar_one_or_none()
-    if not user:
-        user = User(
-            tenant_id=DEFAULT_TENANT_ID,
-            email=email,
-            hashed_password=get_password_hash(secrets.token_urlsafe(24)),
-            full_name=full_name,
-            role="owner",
-        )
-        db.add(user)
-        await db.flush()
+    try:
+        # 1. Jalur Opt-In Connect Inbox (mengikat JobSource ke tenant_id pemohon)
+        if mode == "connect":
+            if len(parts) < 3:
+                raise HTTPException(
+                    status_code=400,
+                    detail="State OAuth tidak memuat identitas workspace pengguna.",
+                )
+            target_tenant_id = uuid.UUID(parts[1])
 
-    # Simpan atau perbarui JobSource Gmail (otomatis terenkripsi via EncryptedJSON)
-    src_res = await db.execute(
-        select(JobSource).where(
-            JobSource.tenant_id == user.tenant_id,
-            JobSource.source_type == "gmail",
-            JobSource.source_name == f"Gmail ({email})",
-        )
-    )
-    job_source = src_res.scalar_one_or_none()
+            src_res = await db.execute(
+                select(JobSource).where(
+                    JobSource.tenant_id == target_tenant_id,
+                    JobSource.source_type == "gmail",
+                    JobSource.source_name == f"Gmail ({email})",
+                )
+            )
+            source = src_res.scalar_one_or_none()
+            old_cfg = dict(source.config or {}) if source else {}
 
-    if job_source:
-        cfg = dict(job_source.config or {})
-        cfg["access_token"] = access_token
-        if refresh_token:
-            cfg["refresh_token"] = refresh_token
-        job_source.config = cfg
-        job_source.is_active = True
-    else:
-        job_source = JobSource(
-            tenant_id=user.tenant_id,
-            source_type="gmail",
-            source_name=f"Gmail ({email})",
-            config={
+            cfg = {
+                "provider": "gmail",
                 "email": email,
                 "access_token": access_token,
-                "refresh_token": refresh_token,
-                "watch_labels": [],
-                "include_keywords": [],
-                "exclude_keywords": [],
-                "strict_label_only": False,
-            },
-            is_active=True,
-        )
-        db.add(job_source)
+                "refresh_token": token_data.get("refresh_token") or old_cfg.get("refresh_token"),
+                "watch_labels": old_cfg.get("watch_labels", []),
+                "strict_label_only": old_cfg.get("strict_label_only", False),
+            }
+            if source:
+                source.config = cfg
+                source.is_active = True
+            else:
+                db.add(
+                    JobSource(
+                        tenant_id=target_tenant_id,
+                        source_type="gmail",
+                        source_name=f"Gmail ({email})",
+                        config=cfg,
+                        is_active=True,
+                    )
+                )
+            await db.commit()
+            return RedirectResponse(url=f"{settings.FRONTEND_URL}/?inbox_connected=1")
 
-    await db.commit()
-    jwt_token = create_access_token(subject=user.id, tenant_id=str(user.tenant_id))
-    return RedirectResponse(url=f"{settings.FRONTEND_URL}/auth/callback?token={jwt_token}")
+        # 2. Jalur Login Dasar (setiap pengguna baru mendapat Tenant workspace sendiri)
+        user_res = await db.execute(select(User).where(User.email == email))
+        user = user_res.scalar_one_or_none()
+        if not user:
+            full_name = user_info.get("name") or email.split("@")[0]
+            tenant = Tenant(
+                name=f"{full_name} Workspace",
+                plan="personal",
+            )
+            db.add(tenant)
+            await db.flush()
+
+            user = User(
+                tenant_id=tenant.id,
+                email=email,
+                hashed_password=hash_password(secrets.token_urlsafe(24)),
+                full_name=full_name,
+                role="owner",
+                is_active=True,
+            )
+            db.add(user)
+            await db.commit()
+            await db.refresh(user)
+
+        jwt_token = create_access_token(str(user.id), str(user.tenant_id))
+        return RedirectResponse(url=f"{settings.FRONTEND_URL}/auth/callback?token={jwt_token}")
+
+    except HTTPException:
+        raise
+    except Exception as exc:
+        await db.rollback()
+        traceback.print_exc()
+        raise HTTPException(
+            status_code=500,
+            detail=f"Callback DB/JWT error ({type(exc).__name__}): {exc}",
+        )

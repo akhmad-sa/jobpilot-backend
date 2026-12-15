@@ -1,10 +1,11 @@
 import uuid
 from fastapi import APIRouter, Depends, HTTPException, Query
-from sqlalchemy import select
+from sqlalchemy import and_, or_, select
 from sqlalchemy.ext.asyncio import AsyncSession
 
+from app.api.deps import get_current_user
 from app.core.database import get_db
-from app.models import JobSource
+from app.models import AuditLog, JobSource, User
 from integrations.directories import ArbeitnowAdapter, RssJobBoardAdapter
 from integrations.gmail import GmailAuthService, GmailFetcherService
 from integrations.imap import ImapIngestionClient
@@ -36,29 +37,80 @@ def _serialize_source(s: JobSource) -> dict:
     return base
 
 
+async def _has_inbox_consent(db: AsyncSession, tenant_id: uuid.UUID) -> bool:
+    res = await db.execute(
+        select(AuditLog.id)
+        .where(
+            AuditLog.tenant_id == tenant_id,
+            AuditLog.action == "INBOX_SYNC_CONSENT_GRANTED",
+        )
+        .limit(1)
+    )
+    return res.scalar_one_or_none() is not None
+
+
 @router.get("/sources")
 async def list_sources(
     source_type: str | None = Query(
         default=None,
         description="Filter berdasarkan tipe sumber: gmail, imap, directory, atau rss",
     ),
+    current_user: User = Depends(get_current_user),
     db: AsyncSession = Depends(get_db),
 ):
-    stmt = select(JobSource).order_by(JobSource.created_at.desc())
-    if source_type:
-        stmt = stmt.where(JobSource.source_type == source_type.strip().lower())
+    has_consent = await _has_inbox_consent(db, current_user.tenant_id)
 
+    # Katalog job board (directory & rss) terbuka untuk semua pengguna;
+    # sumber email (gmail & imap) hanya muncul jika milik tenant ini & sudah opt-in consent
+    public_sources = JobSource.source_type.in_(["directory", "rss"])
+    if has_consent:
+        visibility_filter = or_(
+            public_sources,
+            and_(
+                JobSource.source_type.in_(["gmail", "imap"]),
+                JobSource.tenant_id == current_user.tenant_id,
+            ),
+        )
+    else:
+        visibility_filter = public_sources
+
+    conditions = [visibility_filter]
+    if source_type:
+        conditions.append(JobSource.source_type == source_type.strip().lower())
+
+    stmt = (
+        select(JobSource)
+        .where(and_(*conditions))
+        .order_by(JobSource.created_at.desc())
+    )
     res = await db.execute(stmt)
     sources = res.scalars().all()
     return [_serialize_source(s) for s in sources]
 
 
 @router.post("/sources/{source_id}/test-sync")
-async def test_sync_source(source_id: uuid.UUID, db: AsyncSession = Depends(get_db)):
+async def test_sync_source(
+    source_id: uuid.UUID,
+    current_user: User = Depends(get_current_user),
+    db: AsyncSession = Depends(get_db),
+):
     res = await db.execute(select(JobSource).where(JobSource.id == source_id))
     source = res.scalar_one_or_none()
     if not source:
         raise HTTPException(status_code=404, detail="Sumber tidak ditemukan")
+
+    # Cegah akses test-sync ke inbox Gmail/IMAP milik tenant lain atau tanpa consent
+    if source.source_type in {"gmail", "imap"}:
+        if source.tenant_id != current_user.tenant_id:
+            raise HTTPException(
+                status_code=403,
+                detail="Anda tidak memiliki akses ke sumber kotak masuk ini.",
+            )
+        if not await _has_inbox_consent(db, current_user.tenant_id):
+            raise HTTPException(
+                status_code=403,
+                detail="Persetujuan sinkronisasi kotak masuk (opt-in consent) belum diberikan.",
+            )
 
     cfg = dict(source.config or {})
     if source.source_type == "gmail":
@@ -71,7 +123,10 @@ async def test_sync_source(source_id: uuid.UUID, db: AsyncSession = Depends(get_
             )
         except Exception:
             if not cfg.get("refresh_token"):
-                raise HTTPException(status_code=401, detail="Token Gmail kedaluwarsa, silakan login ulang")
+                raise HTTPException(
+                    status_code=401,
+                    detail="Token Gmail kedaluwarsa, silakan hubungkan ulang inbox",
+                )
             refreshed = await GmailAuthService.refresh_token(cfg["refresh_token"])
             cfg["access_token"] = refreshed["access_token"]
             source.config = cfg
@@ -83,7 +138,11 @@ async def test_sync_source(source_id: uuid.UUID, db: AsyncSession = Depends(get_
                 max_results=5,
             )
         samples = [
-            {"subject": m.get("subject"), "sender": m.get("sender"), "matched_labels": m.get("matched_labels", [])}
+            {
+                "subject": m.get("subject"),
+                "sender": m.get("sender"),
+                "matched_labels": m.get("matched_labels", []),
+            }
             for m in messages
         ]
     elif source.source_type == "imap":
@@ -94,7 +153,10 @@ async def test_sync_source(source_id: uuid.UUID, db: AsyncSession = Depends(get_
             secret=cfg["password"],
         )
         messages = client.fetch_unread_messages(limit=5)
-        samples = [{"subject": m.get("subject"), "sender": m.get("sender")} for m in messages]
+        samples = [
+            {"subject": m.get("subject"), "sender": m.get("sender")}
+            for m in messages
+        ]
     elif source.source_type == "directory" and cfg.get("provider") == "arbeitnow":
         items = await ArbeitnowAdapter.fetch_jobs(
             api_url=cfg.get("feed_url"),
@@ -103,7 +165,10 @@ async def test_sync_source(source_id: uuid.UUID, db: AsyncSession = Depends(get_
             remote_only=cfg.get("remote_only", False),
             limit=5,
         )
-        samples = [{"title": i["title"], "company": i["company"], "location": i["location"]} for i in items]
+        samples = [
+            {"title": i["title"], "company": i["company"], "location": i["location"]}
+            for i in items
+        ]
     elif source.source_type == "rss" and cfg.get("feed_url"):
         items = await RssJobBoardAdapter.fetch_feed(
             feed_url=cfg["feed_url"],
@@ -112,7 +177,10 @@ async def test_sync_source(source_id: uuid.UUID, db: AsyncSession = Depends(get_
             exclude_keywords=cfg.get("exclude_keywords"),
             limit=5,
         )
-        samples = [{"title": i["title"], "company": i["company"], "location": i["location"]} for i in items]
+        samples = [
+            {"title": i["title"], "company": i["company"], "location": i["location"]}
+            for i in items
+        ]
     else:
         samples = []
 
