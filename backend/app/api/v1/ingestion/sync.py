@@ -11,7 +11,7 @@ from app.core.config import settings
 from app.core.database import get_db
 from app.models import AuditLog, JobListing, JobSource, User
 from app.services.ingestion import clean_html, compute_dedup_hash, parse_email_to_job_item
-from integrations.directories import ArbeitnowAdapter, WorkinFinlandAdapter, NormalizedJobItem, RssJobBoardAdapter
+from integrations.directories import ArbeitnowAdapter, WorkInFinlandAdapter, NormalizedJobItem, RssJobBoardAdapter
 from integrations.gmail import GmailAuthService, GmailFetcherService
 from integrations.imap import ImapIngestionClient
 
@@ -20,7 +20,7 @@ optional_bearer = HTTPBearer(auto_error=False)
 
 DIRECTORY_ADAPTERS = {
     "arbeitnow": ArbeitnowAdapter,
-    "workinfinland": WorkinFinlandAdapter,
+    "workinfinland": WorkInFinlandAdapter,
 }
 
 
