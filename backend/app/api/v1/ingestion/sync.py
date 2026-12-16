@@ -20,7 +20,7 @@ optional_bearer = HTTPBearer(auto_error=False)
 
 DIRECTORY_ADAPTERS = {
     "arbeitnow": ArbeitnowAdapter,
-    "workinfinland": WorkInFinlandAdapter,
+    "workinfinland": WorkinFinlandAdapter,
 }
 
 

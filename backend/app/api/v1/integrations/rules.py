@@ -11,8 +11,7 @@ from integrations.gmail import GmailAuthService, GmailLabelService
 
 router = APIRouter()
 
-DEFAULT_INCLUDE_KEYWORDS = [
-    "engineer", "developer", "architect", "manager", "analyst",
+DEFAULT_INCLUDE_KEYWORDS = [    
     "job", "hiring", "vacancy", "role", "lowongan", "karir", "career",
 ]
 DEFAULT_EXCLUDE_KEYWORDS = [

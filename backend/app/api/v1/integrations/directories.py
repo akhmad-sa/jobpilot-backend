@@ -21,7 +21,7 @@ BOARD_PRESETS = {
     "workinfinland": {
         "source_type": "directory",
         "default_name": "Work in Finland Jobs",
-        "feed_url": "https://www.workinfinland.com/en/open-jobs/",
+        "feed_url": "https://www.workinfinland.com/api/jobs/",
         "country_code": "FI",
     },
     "weworkremotely": {
