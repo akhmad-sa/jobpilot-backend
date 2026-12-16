@@ -19,9 +19,9 @@ BOARD_PRESETS = {
         "country_code": "DE",
     },
     "workinfinland": {
-        "source_type": "rss",
+        "source_type": "directory",
         "default_name": "Work in Finland Jobs",
-        "feed_url": "https://www.workinfinland.com/en/open-jobs/rss/",
+        "feed_url": "https://www.workinfinland.com/en/open-jobs/",
         "country_code": "FI",
     },
     "weworkremotely": {

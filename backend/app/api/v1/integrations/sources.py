@@ -9,6 +9,7 @@ from app.models import AuditLog, JobSource, User
 from integrations.directories import ArbeitnowAdapter, RssJobBoardAdapter
 from integrations.gmail import GmailAuthService, GmailFetcherService
 from integrations.imap import ImapIngestionClient
+from app.api.v1.ingestion.sync import DIRECTORY_ADAPTERS
 
 router = APIRouter()
 
@@ -157,18 +158,15 @@ async def test_sync_source(
             {"subject": m.get("subject"), "sender": m.get("sender")}
             for m in messages
         ]
-    elif source.source_type == "directory" and cfg.get("provider") == "arbeitnow":
-        items = await ArbeitnowAdapter.fetch_jobs(
-            api_url=cfg.get("feed_url"),
-            include_keywords=cfg.get("include_keywords"),
-            exclude_keywords=cfg.get("exclude_keywords"),
-            remote_only=cfg.get("remote_only", False),
-            limit=5,
-        )
-        samples = [
-            {"title": i["title"], "company": i["company"], "location": i["location"]}
-            for i in items
-        ]
+    elif source.source_type == "directory" and cfg.get("provider") in DIRECTORY_ADAPTERS:
+    items = await DIRECTORY_ADAPTERS[cfg["provider"]].fetch_jobs(
+        api_url=cfg.get("feed_url"),
+        include_keywords=cfg.get("include_keywords"),
+        exclude_keywords=cfg.get("exclude_keywords"),
+        remote_only=cfg.get("remote_only", False),
+        limit=5,
+    )
+    samples = [{"title": i["title"], "company": i["company"], "location": i["location"]} for i in items]
     elif source.source_type == "rss" and cfg.get("feed_url"):
         items = await RssJobBoardAdapter.fetch_feed(
             feed_url=cfg["feed_url"],
