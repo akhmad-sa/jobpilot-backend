@@ -8,6 +8,7 @@ env*.txt
 *.key
 credentials.json
 token.json
+docker-compose.override.yml
 
 # Abaikan semua file .md di seluruh direktori kecuali README.md dan CHANGELOG.md
 *.md

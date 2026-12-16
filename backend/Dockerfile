@@ -2,7 +2,8 @@ FROM python:3.12-slim
 
 ENV PYTHONDONTWRITEBYTECODE=1 \
     PYTHONUNBUFFERED=1 \
-    PIP_NO_CACHE_DIR=1
+    PIP_NO_CACHE_DIR=1 \
+    PYTHONPATH=/app
 
 WORKDIR /app
 
@@ -19,8 +20,11 @@ COPY backend/app /app/app
 COPY workers /app/workers
 COPY integrations /app/integrations
 
-# Non-root user for security
-RUN useradd -m -u 1000 jobpilot && chown -R jobpilot:jobpilot /app
+# Non-root user & direktori kerja persisten
+RUN useradd -m -u 1000 jobpilot \
+    && mkdir -p /app/storage/generated_documents /app/storage/resumes /app/storage/attachments /app/logs \
+    && chown -R jobpilot:jobpilot /app
+
 USER jobpilot
 
 EXPOSE 8000
