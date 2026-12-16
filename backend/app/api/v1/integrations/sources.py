@@ -159,14 +159,14 @@ async def test_sync_source(
             for m in messages
         ]
     elif source.source_type == "directory" and cfg.get("provider") in DIRECTORY_ADAPTERS:
-    items = await DIRECTORY_ADAPTERS[cfg["provider"]].fetch_jobs(
-        api_url=cfg.get("feed_url"),
-        include_keywords=cfg.get("include_keywords"),
-        exclude_keywords=cfg.get("exclude_keywords"),
-        remote_only=cfg.get("remote_only", False),
-        limit=5,
-    )
-    samples = [{"title": i["title"], "company": i["company"], "location": i["location"]} for i in items]
+        items = await DIRECTORY_ADAPTERS[cfg["provider"]].fetch_jobs(
+            api_url=cfg.get("feed_url"),
+            include_keywords=cfg.get("include_keywords"),
+            exclude_keywords=cfg.get("exclude_keywords"),
+            remote_only=cfg.get("remote_only", False),
+            limit=5,
+        )
+        samples = [{"title": i["title"], "company": i["company"], "location": i["location"]} for i in items]
     elif source.source_type == "rss" and cfg.get("feed_url"):
         items = await RssJobBoardAdapter.fetch_feed(
             feed_url=cfg["feed_url"],
