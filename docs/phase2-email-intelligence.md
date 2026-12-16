@@ -1,43 +1,41 @@
 # Fase 2 — Intelijen Email dan Manajemen Sumber Lowongan
 
 ## Deskripsi Singkat
-Fase kedua membangun mekanisme otentikasi pengguna serta penyerapan otomatis lowongan pekerjaan dari kotak masuk Gmail dan server email IMAP. Sistem mendukung penyaringan berbasis label/folder kustom milik pengguna, deteksi duplikasi berbasis *hashing*, dan penjadwalan berkala melalui n8n.
-
----
-
-## Pembagian Peran Struktur Resmi Proyek
-
-Untuk mencegah duplikasi direktori dan menjaga batas tanggung jawab yang konsisten hingga Fase 5, struktur proyek diatur sebagai berikut:
-
-* **`/opt/jobpilot/integrations/` (Adapter Layanan Eksternal):** Pusat seluruh kode klien eksternal (`gmail/`, `imap/`, `gemini/`, `smtp/`) yang dipakai bersama (*shared*) oleh layanan `jobpilot-api` dan `jobpilot-worker` tanpa menyentuh model database secara langsung[cite: 3, 10].
-* **`/opt/jobpilot/backend/app/api/v1/` (HTTP Routers Modular):** Berisi endpoint REST API yang dipecah per domain (`auth/`, `integrations/`, `ingestion/`, `health.py`) dan diagregasi pada `router.py`.
-* **`/opt/jobpilot/backend/app/services/` (Business Logic & DB Orchestration):** Tempat orkestrasi logika bisnis internal seperti pembersihan HTML, filter label/keyword, perhitungan `dedup_hash`, dan pemrosesan evaluasi AI[cite: 3].
+Fase kedua membangun sistem autentikasi pengguna serta penyerapan lowongan pekerjaan dengan pendekatan **privasi-utama (*Job Board-First, Inbox Opt-In*)**. Pengguna dapat langsung menyerap lowongan dari direktori pekerjaan publik (*job board API*, RSS/Atom, dan tautan URL tunggal) tanpa memberikan akses email, atau mengaktifkan sinkronisasi kotak masuk Gmail/IMAP secara opsional melalui alur persetujuan eksplisit (*two-stage consent audit*) dengan isolasi data ketat per penyewa (`tenant_id`).
 
 ---
 
 ## Langkah Teknis
 
-1. **Lapisan Enkripsi Otomatis & Otentikasi Dasar (`backend/app/core/security.py`):**
+1. **Lapisan Enkripsi, Autentikasi & Isolasi Workspace (`backend/app/core/security.py` & `api/deps.py`):**
    * Mengimplementasikan *custom SQLAlchemy TypeDecorator* (`EncryptedJSON`) berbasis kunci simetris **Fernet 32-byte** (`ENCRYPTION_KEY`) untuk mengenkripsi otomatis `access_token`, `refresh_token`, dan kata sandi IMAP sebelum disimpan ke kolom JSONB `job_sources.config`.
-   * Menyediakan fungsi *hashing* kata sandi (`bcrypt`) dan pembuatan sesi token JWT (`HS256`).
+   * Menyediakan *hashing* kata sandi (`bcrypt`), pembuatan sesi JWT (`HS256`), serta *dependency* `get_current_user`.
+   * Setiap pengguna baru yang mendaftar melalui Google OAuth2 otomatis dibuatkan entitas `Tenant` terpisah agar data pribadi dan kotak masuknya tidak bercampur dengan pengguna lain.
 
-2. **Konektor Gmail OAuth2 & IMAP (`integrations/`):**
-   * **`integrations/gmail/client.py`:** Mengelola alur Google OAuth2 (`openid`, `email`, `profile`, `gmail.readonly`), pertukaran kode otorisasi, pembaruan otomatis `refresh_token`, pembacaan daftar label kustom pengguna (`list_user_labels`), serta penarikan email lowongan.
-   * **`integrations/imap/client.py`:** Konektor cadangan berbasis `imaplib` + TLS untuk menarik pesan dari akun email non-Gmail.
+2. **Konektor Job Directory Modular & Direct URL Parser (`integrations/directories/`):**
+   * **`schema.py`:** Menyeragamkan keluaran seluruh sumber ke dalam kontrak data `NormalizedJobItem`.
+   * **Sub-paket Adapter per Platform (mis. `arbeitnow/adapter.py`):** Mengisolasi logika *parsing* API tiap platform direktori (seperti **Arbeitnow** untuk pasar Jerman & Eropa) agar mudah diperluas tanpa memengaruhi adapter lain.
+   * **`rss_board.py`:** Membaca *feed* RSS/Atom ringan menggunakan `httpx` dan `xml.etree.ElementTree` (mendukung preset *Work in Finland*, *We Work Remotely*, maupun URL RSS kustom).
+   * **`url_parser.py`:** Mengekstrak metadata terstruktur (*Schema.org JSON-LD `JobPosting`*, *OpenGraph*, dan teks bersih) saat pengguna menempelkan satu tautan lowongan secara manual.
 
-3. **Model Database & Endpoint API (`backend/app/models/` & `endpoints/`):**
-   * Membuat model ORM untuk `Tenant`, `User`, `JobSource`, dan `JobListing`.
-   * **`auth.py`:** Menyediakan `POST /api/v1/auth/login`, `GET /api/v1/auth/google/login`, dan `GET /api/v1/auth/me`.
-   * **`integrations.py`:** Menyediakan callback OAuth2 (`/integrations/gmail/callback`), registrasi IMAP (`/integrations/imap`), manajemen label pantauan (`/integrations/sources/{id}/available-labels` & `/labels`), serta uji sinkronisasi (`/test-sync`).
+3. **Konektor Gmail OAuth2 Bertingkat & IMAP (`integrations/gmail/` & `integrations/imap/`):**
+   * **OAuth2 Bertingkat (`integrations/gmail/auth.py`):** Memisahkan izin login dasar (`openid`, `userinfo.email`, `userinfo.profile`) dari izin baca email (`gmail.readonly`) yang hanya diminta ketika pengguna melakukan *opt-in* menghubungkan kotak masuk.
+   * **Pembacaan Label & Pesan (`integrations/gmail/client.py`):** Mendukung pembaruan otomatis `refresh_token`, pembacaan daftar label kustom pengguna (`list_user_labels`), serta penyaringan email berbasis label pantauan.
+   * **Konektor IMAP (`integrations/imap/client.py`):** Jalur integrasi cadangan berbasis `imaplib` + TLS untuk penyedia email non-Gmail.
 
-4. **Penyerapan, Filter Label & Deduplikasi (`endpoints/ingestion.py`):**
-   * Mendukung pemetaan label/folder kustom pengguna (misalnya: `Overseas Job`, `AI remote job`, `Job Indonesia`) yang disimpan di `job_sources.config["watch_labels"]`.
-   * Membersihkan tag HTML email dengan `BeautifulSoup` dan menghasilkan `dedup_hash` (SHA-256 dari kombinasi perusahaan, judul posisi, dan cuplikan deskripsi) agar tidak terjadi duplikasi saat disimpan ke `job_listings` dengan status `DISCOVERED`.
+4. **Alur Persetujuan Dua Tahap & Audit Log (`consent.py`, `gmail.py`, `imap.py`):**
+   * **Tahap 1 — Permintaan Persetujuan (`POST /api/v1/integrations/inbox-consent`):** Mencatat `INBOX_SYNC_CONSENT_REQUESTED` ke tabel `audit_logs` saat pengguna mencentang poin privasi pada modal konfirmasi, lalu menyematkan `audit_id` ke parameter `state` OAuth2 (`connect:<tenant_id>:<user_id>:<audit_id>:<nonce>`).
+   * **Tahap 2 — Verifikasi & Aktivasi (`GET /integrations/gmail/callback` & `POST /integrations/imap`):** Mencatat `INBOX_SYNC_CONSENT_GRANTED` ke `audit_logs` (tertaut ke `entity_id` sumber) **hanya setelah** verifikasi OAuth2 Google atau uji koneksi server IMAP berhasil.
 
-5. **Antarmuka Login & Routing Guard Frontend (`/opt/website/jobpilot/`):**
-   * Membuat halaman `/login` (mendukung *Continue with Google* dan form email/kata sandi) serta `/auth/callback` untuk menyimpan JWT ke `localStorage` dan cookie `jobpilot_session`.
-   * Menerapkan `middleware.ts` (pengalihan sisi server jika belum login) dan komponen `AuthGuard.tsx` (verifikasi sesi ke `/api/v1/auth/me`) untuk melindungi rute Dashboard.
+5. **Manajemen Sumber, Katalog Bersama & Deduplikasi (`integrations/` & `ingestion/`):**
+   * **Model Hibrida Visibilitas (`sources.py`, `directories.py`, `jobs.py`):** Sumber publik (`directory`, `rss`, dan impor URL manual) disimpan pada katalog bersama (`SHARED_CATALOG_TENANT_ID`) agar efisien dan terbuka bagi seluruh pengguna, sedangkan sumber kotak masuk (`gmail` & `imap`), aturan label (`rules.py`), serta hasil *parsing* email diisolasi ketat hanya untuk `tenant_id` pemilik yang telah memiliki status `INBOX_SYNC_CONSENT_GRANTED`.
+   * **Deduplikasi Lintas Kanal (`sync.py` & `parse_url.py`):** Membersihkan tag HTML menggunakan `BeautifulSoup` dan menghitung `dedup_hash` (SHA-256 dari kombinasi perusahaan, judul posisi, dan cuplikan deskripsi) sebelum menyimpan lowongan ke `job_listings` dengan status `DISCOVERED`.
 
-6. **Otomasi Alur Kerja n8n (`workflows/email/email_ingestion_sync.json`):**
-   * Membuat *workflow* terjadwal setiap 2 jam yang memanggil `POST http://jobpilot-api:8000/api/v1/ingestion/sync-all`.
+6. **Antarmuka Autentikasi, Consent Modal & Discovery Feed (`/opt/website/jobpilot/`):**
+   * **Proteksi Rute Dua Lapis:** Halaman `/login` dan `/auth/callback` terintegrasi dengan `middleware.ts` (sisi server) dan `AuthGuard.tsx` (sisi klien).
+   * **Manajemen Sumber & Persetujuan (`IntegrationStatus.tsx`):** Menyediakan modal persetujuan privasi (*opt-in*) sebelum otorisasi Gmail/IMAP, indikator dinamis **`Inbox Terhubung`** yang aktif hanya jika sumber inbox terverifikasi, pendaftaran preset *job directory*, serta pengaturan filter label/kata kunci.
+   * **Feed Lowongan (`DiscoveredJobs.tsx`):** Menyediakan impor tautan lowongan instan, filter berdasarkan sumber dan tipe kerja (`remote`, `hybrid`, `onsite`), pengurutan relevansi kata kunci, serta *infinite scroll*.
+
+7. **Otomasi Alur Kerja n8n (`workflows/email/email_ingestion_sync.json`):**
+   * Menjalankan penjadwalan berkala yang memanggil `POST http://jobpilot-api:8000/api/v1/ingestion/sync-all` untuk menyinkronkan katalog direktori publik serta kotak masuk milik penyewa yang telah memberikan `INBOX_SYNC_CONSENT_GRANTED`.
    * Mengaktifkan pemangkasan log otomatis (`N8N_EXECUTIONS_DATA_PRUNE=true`, `MAX_AGE=72` jam) untuk menjaga kapasitas penyimpanan VPS.

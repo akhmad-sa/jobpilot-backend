@@ -31,14 +31,3 @@ app.add_middleware(
 
 # Tambahkan setelah inisialisasi FastAPI app & CORSMiddleware:
 app.include_router(api_router, prefix=settings.API_V1_PREFIX)
-
-
-@app.get(f"{settings.API_V1_PREFIX}/health", tags=["System"])
-async def health_check(db: AsyncSession = Depends(get_db)):
-    await db.execute(text("SELECT 1"))
-    return {
-        "status": "healthy",
-        "service": settings.APP_NAME,
-        "environment": settings.APP_ENV,
-        "database": "connected",
-    }
