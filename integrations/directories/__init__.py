@@ -1,3 +1,4 @@
+from .linkedin import LinkedInGuestAdapter
 from .arbeitnow import ArbeitnowAdapter
 from .workinfinland import WorkInFinlandAdapter
 from .rss_board import RssJobBoardAdapter
@@ -6,6 +7,7 @@ from .url_parser import SingleJobUrlParser
 
 __all__ = [
     "NormalizedJobItem",
+    "LinkedInGuestAdapter",
     "ArbeitnowAdapter",
     "WorkInFinlandAdapter",
     "RssJobBoardAdapter",

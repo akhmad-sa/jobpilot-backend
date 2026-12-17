@@ -11,7 +11,7 @@ from app.core.config import settings
 from app.core.database import get_db
 from app.models import AuditLog, JobListing, JobSource, User
 from app.services.ingestion import clean_html, compute_dedup_hash, parse_email_to_job_item
-from integrations.directories import ArbeitnowAdapter, WorkInFinlandAdapter, NormalizedJobItem, RssJobBoardAdapter
+from integrations.directories import ArbeitnowAdapter, WorkInFinlandAdapter, LinkedInGuestAdapter, NormalizedJobItem, RssJobBoardAdapter
 from integrations.gmail import GmailAuthService, GmailFetcherService
 from integrations.imap import ImapIngestionClient
 
@@ -21,6 +21,7 @@ optional_bearer = HTTPBearer(auto_error=False)
 DIRECTORY_ADAPTERS = {
     "arbeitnow": ArbeitnowAdapter,
     "workinfinland": WorkInFinlandAdapter,
+    "linkedin": LinkedInGuestAdapter,
 }
 
 
@@ -100,12 +101,16 @@ async def sync_all_sources(
         items: list[NormalizedJobItem] = []
 
         if source.source_type == "directory" and provider in DIRECTORY_ADAPTERS:
-            items = await DIRECTORY_ADAPTERS[provider].fetch_jobs(
-                api_url=cfg.get("feed_url"),
-                include_keywords=include_kw,
-                exclude_keywords=exclude_kw,
-                remote_only=cfg.get("remote_only", False),
-            )
+            adapter_cls = DIRECTORY_ADAPTERS[provider]
+            kwargs = {
+                "api_url": cfg.get("feed_url"),
+                "include_keywords": include_kw,
+                "exclude_keywords": exclude_kw,
+                "remote_only": cfg.get("remote_only", False),
+            }
+            if provider == "linkedin":
+                kwargs["location"] = cfg.get("location", "")
+            normalized_items = await adapter_cls.fetch_jobs(**kwargs)
         elif source.source_type == "rss" and cfg.get("feed_url"):
             items = await RssJobBoardAdapter.fetch_feed(
                 feed_url=cfg["feed_url"],

@@ -30,6 +30,12 @@ BOARD_PRESETS = {
         "feed_url": "https://weworkremotely.com/categories/remote-programming-jobs.rss",
         "country_code": None,
     },
+    "linkedin": {
+        "source_type": "directory",
+        "default_name": "LinkedIn Public Jobs",
+        "feed_url": "https://www.linkedin.com/jobs-guest/jobs/api/seeMoreJobPostings/search",
+        "country_code": None,
+    },
 }
 
 
@@ -40,6 +46,7 @@ class DirectorySourceRequest(BaseModel):
     include_keywords: list[str] = []
     exclude_keywords: list[str] = []
     remote_only: bool = False
+    location: str = ""
 
 
 async def _ensure_shared_catalog_tenant(db: AsyncSession) -> None:
@@ -125,6 +132,7 @@ async def register_directory_source(
             "include_keywords": new_inc,
             "exclude_keywords": new_exc,
             "remote_only": payload.remote_only,
+            "location": payload.location.strip(),
         },
         is_active=True,
     )
