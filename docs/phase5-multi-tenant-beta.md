@@ -1,7 +1,7 @@
 # Fase 5 — Peluncuran Private Beta dan Sistem Multi-Tenant
 
 ## Deskripsi Singkat
-Fase kelima mempersiapkan transisi JobPilot dari alat bantu personal menjadi platform multi-pengguna yang siap diuji oleh sekelompok pengguna terbatas (*private beta* 5–10 pengguna), mencakup isolasi data antar-penyewa, pembatasan kuota penggunaan, dan evaluasi sistem akhir.
+Fase kelima mempersiapkan transisi JobPilot dari alat bantu personal menjadi platform multi-pengguna yang siap diuji pada program *private beta* terbatas (5–10 pengguna), mencakup isolasi data antar-penyewa, pembatasan kuota penggunaan, dan evaluasi sistem akhir.
 
 ---
 
@@ -13,10 +13,10 @@ Fase kelima mempersiapkan transisi JobPilot dari alat bantu personal menjadi pla
 
 2. **Paket Langganan & Pembatasan Kuota Bulanan:**
    * Mengaktifkan pembedaan paket pada tabel `tenants` (`personal` dan `pilot_beta`).
-   * Menerapkan pembatasan kuota eksekusi pemrosesan LLM dan generasi dokumen per penyewa per bulan agar beban komputasi tetap aman di dalam batas VPS 2 vCPU / RAM 4 GB.
+   * Menerapkan pembatasan kuota eksekusi pemrosesan LLM dan generasi dokumen per penyewa per bulan agar beban komputasi tetap aman di dalam batas server 2 vCPU / RAM 4 GB.
 
 3. **Alur *Onboarding* Pengguna Baru:**
-   * Membangun halaman panduan penyiapan awal di frontend untuk pengguna baru: unggah CV pertama, pilih negara target dan otorisasi kerja, serta hubungkan akun Gmail/IMAP beserta label pantauannya.
+   * Membangun halaman panduan penyiapan awal di frontend untuk pengguna baru: unggah CV pertama, pilih negara target dan otorisasi kerja, serta hubungkan akun email/IMAP beserta label pantauannya.
 
 4. **Uji Coba Pilot Beta (5–10 Pengguna) & Evaluasi Akhir:**
    * Memantau stabilitas RAM dan CPU kontainer Docker saat 5–10 pengguna aktif melakukan sinkronisasi email dan evaluasi AI secara bersamaan.

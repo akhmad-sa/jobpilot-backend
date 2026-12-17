@@ -20,5 +20,5 @@ Fase keempat mengubah hasil evaluasi skor kecocokan menjadi draf dokumen lamaran
    * Mewajibkan konfirmasi eksplisit pengguna sebelum lamaran diajukan dengan memperbarui kolom `user_approved = TRUE` dan stempel waktu `approved_at` pada tabel `applications`.
 
 4. **Application Tracker & Notifikasi Multi-Saluran (`integrations/smtp/` & `workflows/notifications/`):**
-   * Mengelola perpindahan status lamaran secara berurutan: `DISCOVERED` $ightarrow$ `APPROVED` $ightarrow$ `APPLIED` $ightarrow$ `INTERVIEW`.
-   * Mengirimkan peringatan instan saat lowongan prioritas tinggi ditemukan melalui server SMTP internal (`klopi-mail`) dan webhook bot Telegram via n8n.
+   * Mengelola perpindahan status lamaran secara berurutan: `DISCOVERED` $\rightarrow$ `APPROVED` $\rightarrow$ `APPLIED` $\rightarrow$ `INTERVIEW`.
+   * Mengirimkan peringatan instan saat lowongan prioritas tinggi ditemukan melalui server SMTP internal (`<SMTP_NETWORK>`) dan webhook bot pesan instan via mesin otomasi.

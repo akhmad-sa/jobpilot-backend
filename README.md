@@ -1,14 +1,14 @@
 # JobPilot — Dokumentasi Teknis Proyek
 
-**JobPilot** adalah platform intelijen pencarian kerja personal yang mengotomatiskan penyerapan data lowongan dari kotak masuk email, mengevaluasi tingkat kecocokan kandidat menggunakan kecerdasan buatan (LLM & *vector embeddings*), menyusun berkas lamaran terkustomisasi dengan kontrol persetujuan pengguna, serta mengelola siklus lamaran secara terstruktur.
+**JobPilot** adalah platform intelijen pencarian kerja modular yang mengotomatiskan penyerapan data lowongan dari kotak masuk email maupun direktori lowongan, mengevaluasi tingkat kecocokan kandidat menggunakan kecerdasan buatan (LLM & *vector embeddings*), menyusun berkas lamaran terkustomisasi dengan kontrol persetujuan pengguna, serta mengelola siklus lamaran secara terstruktur.
 
 ---
 
 ## 1. Ide Rancangan & Batasan Arsitektur
 
-* **Efisiensi Sumber Daya VPS:** Seluruh layanan dirancang agar berjalan stabil pada spesifikasi target VPS **2 vCPU dan RAM 4 GB** (disimulasikan secara lokal di Windows 11 WSL2 dengan batas RAM 3 GB).
-* **Isolasi Kontainer & Jaringan Docker:** Sistem dipisahkan menjadi dua direktori rilis (`/opt/jobpilot/` untuk layanan inti dan `/opt/website/jobpilot/` untuk frontend) yang berkomunikasi melalui jaringan internal terisolasi (`jobpilot_internal`), jaringan reverse proxy (`docker_web_network`), dan jaringan server email (`klopi-mail`).
-* **Arsitektur AI Modular (Tanpa Model Lokal Berat):** Pemrosesan LLM dialihkan melalui API eksternal (**OpenRouter** dengan *fallback* **Gemini API**) agar memori RAM kontainer tetap terjaga di bawah batas alokasi.
+* **Efisiensi Sumber Daya Server:** Seluruh layanan dirancang agar berjalan stabil pada spesifikasi target server **2 vCPU dan RAM 4 GB** (dapat disimulasikan secara lokal dengan batas RAM 3 GB).
+* **Isolasi Kontainer & Jaringan Docker:** Sistem dipisahkan menjadi dua direktori rilis (`<BACKEND_ROOT>/` untuk layanan inti dan `<FRONTEND_ROOT>/` untuk frontend) yang berkomunikasi melalui jaringan internal terisolasi (`<INTERNAL_NETWORK>`), jaringan *reverse proxy* (`<WEB_PROXY_NETWORK>`), dan jaringan server email (`<SMTP_NETWORK>`).
+* **Arsitektur AI Modular (Tanpa Model Lokal Berat):** Pemrosesan LLM dialihkan melalui API eksternal (gateway LLM yang dapat dikonfigurasi) agar memori RAM kontainer tetap terjaga di bawah batas alokasi.
 * **Kesiapan Multi-Tenant:** Skema database menggunakan UUID dan isolasi kolom `tenant_id` sejak hari pertama, dengan *seed data* bawaan `Personal Workspace` (`00000000-0000-0000-0000-000000000001`).
 
 ### Alokasi Memori Kontainer
@@ -25,13 +25,14 @@
 
 ## 2. Peta Jalan & Dokumentasi Fase Pengembangan
 
-Pengembangan JobPilot dibagi menjadi lima fase sistematis:
+Pengembangan JobPilot dibagi menjadi lima fase utama ditambah satu tahap transisi (*Post-Phase 2*):
 
 * **Fase 1 :** [Fase 1 — Fondasi Infrastruktur dan Arsitektur Dasar](docs/phase1-infrastructure-architect.md) — Penyediaan lingkungan Docker terisolasi, skema migrasi PostgreSQL + `pgvector`, serta kerangka dasar FastAPI dan Next.js.
-* **Fase 2 :** [Fase 2 — Intelijen Email dan Manajemen Sumber Lowongan](docs/phase2-email-intelligence.md) — Arsitektur *Job Board-First & Inbox Opt-In*, konektor direktori modular (`Arbeitnow`, RSS, *Single URL Parser*), login Google OAuth2 bertingkat, konektor Gmail & IMAP terisolasi per `tenant_id` dengan *two-stage consent audit*, deduplikasi (`dedup_hash`), serta otomasi jadwal n8n.
+* **Fase 2 :** [Fase 2 — Intelijen Email dan Manajemen Sumber Lowongan](docs/phase2-email-intelligence.md) — Integrasi login OAuth2/Email, konektor email & IMAP dengan dukungan label kustom pengguna, adapter direktori lowongan modular, deduplikasi (`dedup_hash`), serta otomasi jadwal alur kerja.
+* **Post-Phase 2 :** [Post-Phase 2 — Digest Email Splitter, Lazy URL Enricher & Tier-Aware Matching](docs/post-phase2-digest-enrichment.md) — Pemecahan email *digest* menjadi entri lowongan individual, *enrichment* URL satu kali (*global cache*), dan integrasi *tier-aware LLM matching*.
 * **Fase 3 :** [Fase 3 — Engine Evaluasi AI dan Pemrosesan LLM](docs/phase3-ai-evaluation-engine.md) — Ekstraksi CV (PDF/DOCX), pencarian semantik `vector(768)`, serta 3 mekanisme utama LLM (ekstraksi entitas, *matching* berbasis bukti visa, dan generasi dokumen).
-* **Fase 4 :** [Fase 4 — Asisten Pengajuan Lamaran dan Otomasi Alur Kerja](docs/phase4-application-assistant.md) — Pembuatan CV & *Cover Letter* terkustomisasi, alur persetujuan manual (`user_approved`), pelacakan status lamaran, dan notifikasi SMTP/Telegram.
-* **Fase 5 :** [Fase 5 — Peluncuran Private Beta dan Sistem Multi-Tenant](docs/phase5-multi-tenant-beta.md) — Isolasi penuh lintas penyewa (`tenant_id`), kuota penggunaan bulanan, alur *onboarding* pengguna baru, dan uji coba *pilot beta* 5–10 pengguna.
+* **Fase 4 :** [Fase 4 — Asisten Pengajuan Lamaran dan Otomasi Alur Kerja](docs/phase4-application-assistant.md) — Pembuatan CV & *Cover Letter* terkustomisasi, alur persetujuan manual (`user_approved`), pelacakan status lamaran, dan notifikasi multi-saluran.
+* **Fase 5 :** [Fase 5 — Peluncuran Private Beta dan Sistem Multi-Tenant](docs/phase5-multi-tenant-beta.md) — Isolasi penuh lintas penyewa (`tenant_id`), kuota penggunaan bulanan, alur *onboarding* pengguna baru, dan uji coba *pilot beta*.
 
 ---
 
@@ -39,8 +40,8 @@ Pengembangan JobPilot dibagi menjadi lima fase sistematis:
 
 ### A. Prasyarat Lingkungan
 * Docker Engine & Docker Compose v2
-* Reverse proxy **Caddy** yang terhubung ke jaringan eksternal `docker_web_network`
-* Kredensial Google Cloud Console (OAuth2 Client ID & Secret) dan API Key OpenRouter
+* *Reverse proxy* yang terhubung ke jaringan eksternal `<WEB_PROXY_NETWORK>`
+* Kredensial OAuth2 dari penyedia identitas pilihan dan API Key penyedia LLM
 
 ### B. Langkah Inisiasi Awal
 
@@ -51,19 +52,19 @@ Pengembangan JobPilot dibagi menjadi lima fase sistematis:
    python3 -c "import os, base64; print(base64.urlsafe_b64encode(os.urandom(32)).decode())"
    ```
 
-2. **Jalankan Kontainer Layanan Inti (`/opt/jobpilot/`):**
+2. **Jalankan Kontainer Layanan Inti (`<BACKEND_ROOT>/`):**
    ```bash
-   cd /opt/jobpilot
+   cd <BACKEND_ROOT>
    docker compose up -d --build
    ```
 
-3. **Jalankan Kontainer Frontend (`/opt/website/jobpilot/`):**
+3. **Jalankan Kontainer Frontend (`<FRONTEND_ROOT>/`):**
    ```bash
-   cd /opt/website/jobpilot
+   cd <FRONTEND_ROOT>
    docker compose up -d --build jobpilot-web
    ```
 
 4. **Verifikasi Awal:**
-   * **Frontend:** `https://jobpilot.nys.localhost`
-   * **Backend Swagger Docs:** `https://api.jobpilot.nys.localhost/api/v1/docs`
+   * **Frontend:** `https://<APP_DOMAIN>`
+   * **Backend Swagger Docs:** `https://<API_DOMAIN>/api/v1/docs`
    * **Health Check API:** `GET /api/v1/health` mengembalikan `{"status": "healthy", "database": "connected"}`.

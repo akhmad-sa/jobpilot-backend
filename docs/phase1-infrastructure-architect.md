@@ -1,15 +1,15 @@
 # Fase 1 — Fondasi Infrastruktur dan Arsitektur Dasar
 
 ## Deskripsi Singkat
-Fase pertama berfokus pada pembentukan fondasi infrastruktur yang terisolasi, hemat memori, dan siap untuk arsitektur multi-tenant. Seluruh layanan inti dijalankan di dalam kontainer Docker dengan pembatasan memori ketat dan dirutekan melalui reverse proxy Caddy.
+Fase pertama berfokus pada pembentukan fondasi infrastruktur yang terisolasi, hemat memori, dan siap untuk arsitektur multi-tenant. Seluruh layanan inti dijalankan di dalam kontainer Docker dengan pembatasan memori ketat dan dirutekan melalui *reverse proxy*.
 
 ---
 
 ## Langkah Teknis
 
 1. **Pemisahan Struktur Direktori & Jaringan Docker:**
-   * Menyiapkan direktori `/opt/jobpilot/` (backend, worker, database, workflows, integrations) dan `/opt/website/jobpilot/` (frontend Next.js).
-   * Menghubungkan kontainer ke tiga jaringan Docker: `docker_web_network` (eksternal Caddy), `jobpilot_internal` (komunikasi privat DB, API, Worker, n8n), dan `klopi-mail` (layanan SMTP internal).
+   * Menyiapkan direktori `<BACKEND_ROOT>/` (backend, worker, database, workflows, integrations) dan `<FRONTEND_ROOT>/` (frontend Next.js).
+   * Menghubungkan kontainer ke tiga jaringan Docker: `<WEB_PROXY_NETWORK>` (eksternal *reverse proxy*), `<INTERNAL_NETWORK>` (komunikasi privat DB, API, Worker, mesin otomasi), dan `<SMTP_NETWORK>` (layanan SMTP internal).
 
 2. **Inisialisasi PostgreSQL 16 + `pgvector` (`database/migrations/001_init.sql`):**
    * Mengaktifkan ekstensi `uuid-ossp` dan `vector`.
@@ -22,4 +22,4 @@ Fase pertama berfokus pada pembentukan fondasi infrastruktur yang terisolasi, he
 
 4. **Inisialisasi Frontend Next.js (`next.config.mjs`):**
    * Mengaktifkan `output: "standalone"` untuk menekan konsumsi memori saat *runtime* di kisaran 80–120 MB (di bawah batas 350 MB).
-   * Mengonfigurasi domain lokal `jobpilot.nys.localhost` dan `api.jobpilot.nys.localhost` pada Caddyfile.
+   * Mengonfigurasi domain aplikasi `<APP_DOMAIN>` dan domain API `<API_DOMAIN>` pada konfigurasi *reverse proxy*.
