@@ -1,10 +1,12 @@
 import uuid
-from datetime import datetime, timezone
+from datetime import datetime, timezone, timedelta
 import jwt
+import logging
 from fastapi import APIRouter, Depends, HTTPException, status
 from fastapi.security import HTTPAuthorizationCredentials, HTTPBearer
 from sqlalchemy import and_, or_, select
 from sqlalchemy.ext.asyncio import AsyncSession
+from sqlalchemy.orm.attributes import flag_modified
 
 from app.api.v1.integrations.rules import DEFAULT_EXCLUDE_KEYWORDS, DEFAULT_INCLUDE_KEYWORDS
 from app.core.config import settings
@@ -23,6 +25,9 @@ DIRECTORY_ADAPTERS = {
     "workinfinland": WorkInFinlandAdapter,
     "linkedin": LinkedInGuestAdapter,
 }
+logger = logging.getLogger(__name__)
+
+LINKEDIN_COOLDOWN_HOURS = 6
 
 
 async def _get_optional_user(
@@ -109,8 +114,26 @@ async def sync_all_sources(
                 "remote_only": cfg.get("remote_only", False),
             }
             if provider == "linkedin":
+                allowed, remaining_sec = await _try_acquire_linkedin_slot(
+                    db, source, cooldown_hours=int(cfg.get("cooldown_hours", LINKEDIN_COOLDOWN_HOURS))
+                )
+                if not allowed:
+                    mins = max(1, remaining_sec // 60)
+                    logger.info(
+                        "LinkedIn source '%s' masih dalam masa cooldown (%s menit tersisa). Dilewati.",
+                        source.source_name,
+                        mins,
+                    )
+                    continue
                 kwargs["location"] = cfg.get("location", "")
             normalized_items = await adapter_cls.fetch_jobs(**kwargs)
+            if provider == "linkedin":
+                updated_cfg = dict(source.config or {})
+                updated_cfg["last_status"] = "ok" if normalized_items else "empty_or_limited"
+                updated_cfg["last_result_count"] = len(normalized_items)
+                source.config = updated_cfg
+                flag_modified(source, "config")
+                await db.commit()
         elif source.source_type == "rss" and cfg.get("feed_url"):
             items = await RssJobBoardAdapter.fetch_feed(
                 feed_url=cfg["feed_url"],
@@ -198,3 +221,48 @@ async def sync_all_sources(
         "new_jobs_discovered": total_inserted,
         "duplicates_skipped": total_duplicates,
     }
+
+
+def _parse_iso_utc(value: str | None) -> datetime | None:
+    if not value:
+        return None
+    try:
+        dt = datetime.fromisoformat(value.replace("Z", "+00:00"))
+        return dt if dt.tzinfo else dt.replace(tzinfo=timezone.utc)
+    except ValueError:
+        return None
+
+
+async def _try_acquire_linkedin_slot(
+    db, source: JobSource, cooldown_hours: int = LINKEDIN_COOLDOWN_HOURS
+) -> tuple[bool, int]:
+    """
+    First-come-first-serve lock untuk provider 'linkedin' (shared di tabel job_sources).
+    Mengembalikan (diizinkan, sisa_detik_cooldown).
+    """
+    now = datetime.now(timezone.utc)
+
+    # Kunci baris source di PostgreSQL agar 2 request paralel tidak sama-sama lolos
+    res = await db.execute(
+        select(JobSource).where(JobSource.id == source.id).with_for_update()
+    )
+    locked_source = res.scalar_one()
+    cfg = dict(locked_source.config or {})
+
+    # Cek cooldown pada source ini
+    cooldown_until = _parse_iso_utc(cfg.get("cooldown_until"))
+    if cooldown_until and cooldown_until > now:
+        remaining = int((cooldown_until - now).total_seconds())
+        return False, remaining
+
+    # First-come-first-serve: langsung pesan slot & commit sebelum HTTP call
+    next_allowed = now + timedelta(hours=cooldown_hours)
+    cfg["cooldown_hours"] = cooldown_hours
+    cfg["last_attempt_at"] = now.isoformat()
+    cfg["cooldown_until"] = next_allowed.isoformat()
+    cfg["last_status"] = "in_progress"
+
+    locked_source.config = cfg
+    flag_modified(locked_source, "config")
+    await db.commit()
+    return True, 0
