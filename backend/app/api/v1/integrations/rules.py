@@ -3,13 +3,15 @@ from fastapi import APIRouter, Depends, HTTPException
 from pydantic import BaseModel
 from sqlalchemy import select
 from sqlalchemy.ext.asyncio import AsyncSession
+from sqlalchemy.orm.attributes import flag_modified
 
 from app.api.deps import get_current_user
 from app.core.database import get_db
-from app.models import AuditLog, JobSource, User
+from app.models import AuditLog, JobSource, User, UserSourceSubscription
 from integrations.gmail import GmailAuthService, GmailLabelService
 
 router = APIRouter()
+SHARED_CATALOG_TENANT_ID = uuid.UUID("00000000-0000-0000-0000-000000000001")
 
 DEFAULT_INCLUDE_KEYWORDS = [    
     "job", "hiring", "vacancy", "role", "lowongan", "karir", "career",
@@ -24,6 +26,8 @@ class UpdateSourceRulesRequest(BaseModel):
     include_keywords: list[str] = []
     exclude_keywords: list[str] = []
     strict_label_only: bool = False
+    location: str | None = None
+    locations: list[str] | None = None  # disiapkan untuk multi-lokasi & kota
 
 
 async def _get_authorized_source(
@@ -117,21 +121,38 @@ async def get_source_rules(
 
 @router.put("/sources/{source_id}/rules")
 async def update_source_rules(
-    source_id: uuid.UUID,
+    source_id: str,
     payload: UpdateSourceRulesRequest,
     current_user: User = Depends(get_current_user),
     db: AsyncSession = Depends(get_db),
 ):
-    source = await _get_authorized_source(source_id, current_user, db)
+    res = await db.execute(
+        select(JobSource).where(
+            JobSource.id == source_id,
+            JobSource.tenant_id.in_([current_user.tenant_id, SHARED_CATALOG_TENANT_ID]),
+        )
+    )
+    source = res.scalar_one_or_none()
+    if not source:
+        raise HTTPException(status_code=404, detail="Sumber tidak ditemukan.")
 
     cfg = dict(source.config or {})
-    if source.source_type in {"gmail", "imap"}:
-        cfg["watch_labels"] = [lbl.strip() for lbl in payload.watch_labels if lbl.strip()]
-        cfg["strict_label_only"] = payload.strict_label_only
+    cfg["watch_labels"] = [l.strip() for l in payload.watch_labels if l.strip()]
+    cfg["include_keywords"] = [k.strip() for k in payload.include_keywords if k.strip()]
+    cfg["exclude_keywords"] = [k.strip() for k in payload.exclude_keywords if k.strip()]
 
-    cfg["include_keywords"] = [kw.strip().lower() for kw in payload.include_keywords if kw.strip()]
-    cfg["exclude_keywords"] = [kw.strip().lower() for kw in payload.exclude_keywords if kw.strip()]
+    if payload.location is not None:
+        cfg["location"] = payload.location.strip()
+        # Reset cooldown LinkedIn jika lokasi diubah agar bisa ditarik ulang?
+        # (Opsional — saat ini dibiarkan agar limiter 6 jam tetap aktif)
+
+    if payload.locations is not None:
+        clean_locs = [l.strip() for l in payload.locations if l.strip()]
+        cfg["locations"] = clean_locs
+        cfg["location"] = clean_locs[0] if clean_locs else ""
+
     source.config = cfg
+    flag_modified(source, "config")
 
     await db.commit()
     return {
@@ -142,5 +163,44 @@ async def update_source_rules(
             "include_keywords": cfg["include_keywords"],
             "exclude_keywords": cfg["exclude_keywords"],
             "strict_label_only": cfg.get("strict_label_only", False),
+            "location": cfg.get("location", ""),
+            "locations": cfg.get("locations", []),
         },
     }
+
+@router.delete("/sources/{source_id}")
+async def delete_source(
+    source_id: str,
+    current_user: User = Depends(get_current_user),
+    db: AsyncSession = Depends(get_db),
+):
+    res = await db.execute(
+        select(JobSource).where(
+            JobSource.id == source_id,
+            JobSource.tenant_id.in_([current_user.tenant_id, SHARED_CATALOG_TENANT_ID]),
+        )
+    )
+    source = res.scalar_one_or_none()
+    if not source:
+        raise HTTPException(status_code=404, detail="Sumber tidak ditemukan.")
+
+    # Sumber global: hanya nonaktifkan langganan user ini
+    if str(source.tenant_id) == SHARED_CATALOG_TENANT_ID:
+        sub_res = await db.execute(
+            select(UserSourceSubscription).where(
+                UserSourceSubscription.tenant_id == current_user.tenant_id,
+                UserSourceSubscription.source_id == source.id,
+            )
+        )
+        sub = sub_res.scalar_one_or_none()
+        if not sub:
+            raise HTTPException(status_code=404, detail="Langganan sumber tidak ditemukan.")
+
+        sub.is_active = False
+        await db.commit()
+        return {"status": "unsubscribed", "source_id": source_id}
+
+    # Sumber privat (Gmail / IMAP): hapus permanen
+    await db.delete(source)
+    await db.commit()
+    return {"status": "deleted", "source_id": source_id}
