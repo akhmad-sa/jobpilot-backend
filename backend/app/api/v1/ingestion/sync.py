@@ -1,7 +1,7 @@
 import uuid
-from datetime import datetime, timezone, timedelta
-import jwt
+from datetime import datetime, timedelta, timezone
 import logging
+import jwt
 from fastapi import APIRouter, Depends, HTTPException, status
 from fastapi.security import HTTPAuthorizationCredentials, HTTPBearer
 from sqlalchemy import and_, or_, select
@@ -13,7 +13,14 @@ from app.core.config import settings
 from app.core.database import get_db
 from app.models import AuditLog, JobListing, JobSource, User
 from app.services.ingestion import clean_html, compute_dedup_hash, parse_email_to_job_item
-from integrations.directories import ArbeitnowAdapter, WorkInFinlandAdapter, LinkedInGuestAdapter, NormalizedJobItem, RssJobBoardAdapter
+from app.services.ingestion.digest import DigestSplitterService
+from integrations.directories import (
+    ArbeitnowAdapter,
+    LinkedInGuestAdapter,
+    NormalizedJobItem,
+    RssJobBoardAdapter,
+    WorkInFinlandAdapter,
+)
 from integrations.gmail import GmailAuthService, GmailFetcherService
 from integrations.imap import ImapIngestionClient
 
@@ -53,6 +60,23 @@ async def _get_optional_user(
             detail="Pengguna tidak ditemukan atau nonaktif.",
         )
     return user
+
+
+def _passes_keyword_filters(
+    text: str,
+    include_kw: list[str],
+    exclude_kw: list[str],
+    matched_labels: list[str] | None = None,
+    strict_label: bool = False,
+) -> bool:
+    lowered = text.lower()
+    if exclude_kw and any(bad.lower() in lowered for bad in exclude_kw):
+        return False
+    if strict_label and bool(matched_labels):
+        return True
+    if include_kw and not any(kw.lower() in lowered for kw in include_kw):
+        return False
+    return True
 
 
 @router.post("/sync-all")
@@ -115,7 +139,9 @@ async def sync_all_sources(
             }
             if provider == "linkedin":
                 allowed, remaining_sec = await _try_acquire_linkedin_slot(
-                    db, source, cooldown_hours=int(cfg.get("cooldown_hours", LINKEDIN_COOLDOWN_HOURS))
+                    db,
+                    source,
+                    cooldown_hours=int(cfg.get("cooldown_hours", LINKEDIN_COOLDOWN_HOURS)),
                 )
                 if not allowed:
                     mins = max(1, remaining_sec // 60)
@@ -126,14 +152,17 @@ async def sync_all_sources(
                     )
                     continue
                 kwargs["location"] = cfg.get("location", "")
-            normalized_items = await adapter_cls.fetch_jobs(**kwargs)
+
+            items = await adapter_cls.fetch_jobs(**kwargs)
+
             if provider == "linkedin":
                 updated_cfg = dict(source.config or {})
-                updated_cfg["last_status"] = "ok" if normalized_items else "empty_or_limited"
-                updated_cfg["last_result_count"] = len(normalized_items)
+                updated_cfg["last_status"] = "ok" if items else "empty_or_limited"
+                updated_cfg["last_result_count"] = len(items)
                 source.config = updated_cfg
                 flag_modified(source, "config")
                 await db.commit()
+
         elif source.source_type == "rss" and cfg.get("feed_url"):
             items = await RssJobBoardAdapter.fetch_feed(
                 feed_url=cfg["feed_url"],
@@ -142,6 +171,7 @@ async def sync_all_sources(
                 include_keywords=include_kw,
                 exclude_keywords=exclude_kw,
             )
+
         elif source.source_type in {"gmail", "imap"}:
             watch_labels = cfg.get("watch_labels", [])
             strict_label = cfg.get("strict_label_only", False)
@@ -160,6 +190,7 @@ async def sync_all_sources(
                         refreshed = await GmailAuthService.refresh_token(cfg["refresh_token"])
                         cfg["access_token"] = refreshed["access_token"]
                         source.config = cfg
+                        flag_modified(source, "config")
                         raw_emails = await GmailFetcherService.fetch_messages(
                             access_token=cfg["access_token"],
                             watch_labels=watch_labels,
@@ -176,7 +207,41 @@ async def sync_all_sources(
                 raw_emails = client.fetch_unread_messages(limit=15)
 
             for msg in raw_emails:
-                msg["clean_body"] = clean_html(msg.get("body", ""))
+                raw_html = msg.get("body", "")
+                subject = msg.get("subject", "")
+                sender = msg.get("sender", "")
+                message_id = msg.get("external_id")
+                matched_labels = msg.get("matched_labels", [])
+
+                # 1. Coba pecah sebagai email digest terlebih dahulu (LinkedIn, Generic, dll.)
+                digest_items = DigestSplitterService.split(
+                    html=raw_html,
+                    subject=subject,
+                    sender=sender,
+                    message_id=message_id,
+                )
+
+                if digest_items:
+                    for d_item in digest_items:
+                        combined = (
+                            f"{d_item['title']} {d_item['company']} {d_item['raw_description']}"
+                        )
+                        if not _passes_keyword_filters(
+                            combined,
+                            include_kw,
+                            exclude_kw,
+                            matched_labels,
+                            strict_label,
+                        ):
+                            continue
+                        d_item["normalized_data"]["source_channel"] = source.source_type
+                        d_item["normalized_data"]["sender"] = sender
+                        d_item["normalized_data"]["user_labels"] = matched_labels
+                        items.append(d_item)
+                    continue
+
+                # 2. Fallback: email lowongan tunggal
+                msg["clean_body"] = clean_html(raw_html)
                 parsed = parse_email_to_job_item(
                     msg, source.source_type, include_kw, exclude_kw, strict_label
                 )
@@ -186,7 +251,22 @@ async def sync_all_sources(
         total_fetched += len(items)
 
         for item in items:
-            d_hash = compute_dedup_hash(item["company"], item["title"], item["raw_description"])
+            # Untuk item digest yang memiliki URL kanonik, gunakan URL tersebut agar
+            # deduplikasi lintas kanal (email digest vs job board/URL manual) lebih akurat.
+            # Jika source_url berupa tracking redirect (mis. SEEK SendGrid), gunakan
+            # lokasi sebagai basis tambahan agar token unik per email tidak membuat duplikat.
+            norm_meta = item.get("normalized_data") or {}
+            is_digest = bool(norm_meta.get("is_digest_item"))
+            is_tracking = bool(norm_meta.get("is_tracking_redirect"))
+
+            if is_digest and item.get("source_url") and not is_tracking:
+                dedup_basis = item["source_url"]
+            elif is_tracking:
+                dedup_basis = item.get("location") or ""
+            else:
+                dedup_basis = item["raw_description"]
+
+            d_hash = compute_dedup_hash(item["company"], item["title"], dedup_basis)
             exists = (
                 await db.execute(select(JobListing).where(JobListing.dedup_hash == d_hash))
             ).scalar_one_or_none()
@@ -234,7 +314,7 @@ def _parse_iso_utc(value: str | None) -> datetime | None:
 
 
 async def _try_acquire_linkedin_slot(
-    db, source: JobSource, cooldown_hours: int = LINKEDIN_COOLDOWN_HOURS
+    db: AsyncSession, source: JobSource, cooldown_hours: int = LINKEDIN_COOLDOWN_HOURS
 ) -> tuple[bool, int]:
     """
     First-come-first-serve lock untuk provider 'linkedin' (shared di tabel job_sources).

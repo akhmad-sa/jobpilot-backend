@@ -17,7 +17,9 @@ DEFAULT_INCLUDE_KEYWORDS = [
     "job", "hiring", "vacancy", "role", "lowongan", "karir", "career",
 ]
 DEFAULT_EXCLUDE_KEYWORDS = [
-    "unsubscribe", "receipt", "invoice", "password reset", "otp", "verification code",
+    "unsubscribe", "receipt", "invoice", "password reset", "otp", "verification code", "thank you for applying", "update on your application",
+    "application received", "application status", "interview schedule", "interview invitation", "interview confirmation", "interview feedback",
+    "hired near you"
 ]
 
 

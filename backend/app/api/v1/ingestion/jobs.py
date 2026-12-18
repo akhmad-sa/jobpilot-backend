@@ -9,6 +9,21 @@ from app.models import AuditLog, JobListing, JobSource, User
 
 router = APIRouter()
 
+# Pola judul email digest lama & email status lamaran non-lowongan (PostgreSQL ~* regex)
+DIGEST_TITLE_REGEX = (
+    r"(^\d+\s+new\s+jobs?\s+|\+\s*\d+\s+new\s+jobs?"
+    r"|thank you for applying|update on your application|hired near you)"
+)
+
+
+def _format_description_preview(raw: str | None, max_chars: int = 380) -> str:
+    if not raw:
+        return ""
+    cleaned = " ".join(raw.split())
+    if len(cleaned) <= max_chars:
+        return cleaned
+    return cleaned[:max_chars].rsplit(" ", 1)[0] + "..."
+
 
 @router.get("/jobs")
 async def list_discovered_jobs(
@@ -48,7 +63,14 @@ async def list_discovered_jobs(
     else:
         visibility_cond = public_source_cond
 
-    filters = [visibility_cond]
+    # Sembunyikan baris lama yang masih berupa judul email rangkuman / status lamaran
+    # langsung di level SQL agar paginasi (offset, limit, has_more) tetap akurat
+    not_legacy_digest_cond = or_(
+        func.coalesce(JobListing.normalized_data["is_digest_item"].astext, "false") == "true",
+        not_(JobListing.title.op("~*")(DIGEST_TITLE_REGEX)),
+    )
+
+    filters = [visibility_cond, not_legacy_digest_cond]
 
     # 1. Filter Job Source (mendukung UUID source_id + fallback provider, nama provider, atau manual URL)
     if job_source and job_source.strip().lower() != "all":
@@ -146,7 +168,18 @@ async def list_discovered_jobs(
                 "is_remote": j.is_remote,
                 "job_type": _infer_job_type(j),
                 "source_url": j.source_url,
+                "description_preview": _format_description_preview(j.raw_description, max_chars=380),
+                "raw_description": (j.raw_description or "").strip(),
+                "salary": (
+                    (j.normalized_data or {}).get("salary")
+                    or (j.normalized_data or {}).get("salary_raw")
+                    or (j.normalized_data or {}).get("salary_range")
+                ),
+                "employment_type": (j.normalized_data or {}).get("employment_type"),
+                "visa_sponsorship_hint": bool((j.normalized_data or {}).get("visa_sponsorship_hint", False)),
+                "tags": (j.normalized_data or {}).get("tags") or [],
                 "provider": (j.normalized_data or {}).get("provider"),
+                "enrichment_status": (j.normalized_data or {}).get("enrichment_status"),
                 "user_labels": (j.normalized_data or {}).get("user_labels", []),
                 "status": j.status,
                 "discovered_at": j.discovered_at,

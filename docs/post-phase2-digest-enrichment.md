@@ -23,6 +23,14 @@ Berdasarkan hasil analisis sampel email *job alert* generik, terdapat beberapa p
 
 **Tujuan:** Memecah 1 email menjadi N baris `job_listings` yang bersih tanpa melakukan HTTP scraping terlebih dahulu.
 
+/opt/jobpilot/backend/app/services/ingestion/digest/
+├── __init__.py          # DigestSplitterService (router & registry provider)
+├── base.py              # Kontrak BaseDigestProvider + helper URL canonicalizer
+├── generic.py           # Fallback DOM card grouping untuk provider umum
+└── providers/
+    ├── __init__.py
+    └── linkedin.py      # Parser khusus HTML email LinkedIn Job Alerts
+
 ### Langkah Teknis
 
 1. **Prioritaskan `text/plain`:** Gunakan bagian `text/plain` jika tersedia, dan *fallback* ke `text/html` hanya untuk penyedia email yang tidak menyediakannya.
