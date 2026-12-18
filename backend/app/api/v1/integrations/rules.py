@@ -19,7 +19,7 @@ DEFAULT_INCLUDE_KEYWORDS = [
 DEFAULT_EXCLUDE_KEYWORDS = [
     "unsubscribe", "receipt", "invoice", "password reset", "otp", "verification code", "thank you for applying", "update on your application",
     "application received", "application status", "interview schedule", "interview invitation", "interview confirmation", "interview feedback",
-    "hired near you"
+    "hired near you", "open to work"
 ]
 
 
