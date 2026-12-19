@@ -1,23 +1,23 @@
-import re
 from bs4 import BeautifulSoup
+from integrations.directories.linkedin.adapter import LinkedInGuestAdapter
 from integrations.directories.schema import NormalizedJobItem
 from ..base import BaseDigestProvider
 
 
 class LinkedInDigestProvider(BaseDigestProvider):
     provider_name = "linkedin_digest"
+    _IGNORED_ANCHOR_TEXTS = {"view job", "see all jobs", "apply"}
 
     @classmethod
     def matches(cls, sender: str, subject: str, html: str) -> bool:
         s = sender.lower()
         return "linkedin.com" in s or "linkedin.com/comm/jobs" in html.lower()
 
-    @staticmethod
-    def _canonicalize_linkedin_url(href: str) -> tuple[str | None, str]:
-        match = re.search(r"/jobs/view/(\d+)", href)
-        if match:
-            job_id = match.group(1)
-            return f"li-{job_id}", f"https://www.linkedin.com/jobs/view/{job_id}"
+    @classmethod
+    def _canonicalize_linkedin_url(cls, href: str) -> tuple[str | None, str]:
+        ext_id, canonical_url = LinkedInGuestAdapter._canonicalize_job_url(href)
+        if ext_id:
+            return ext_id, canonical_url
         return None, BaseDigestProvider.unwrap_url(href)
 
     @classmethod
@@ -28,6 +28,7 @@ class LinkedInDigestProvider(BaseDigestProvider):
         sender: str,
         message_id: str | None = None,
     ) -> list[NormalizedJobItem]:
+        """Parse email digest LinkedIn menjadi daftar headline lowongan."""
         soup = BeautifulSoup(html or "", "html.parser")
         items: list[NormalizedJobItem] = []
         seen_urls: set[str] = set()
@@ -42,10 +43,9 @@ class LinkedInDigestProvider(BaseDigestProvider):
                 continue
 
             title = " ".join(anchor.get_text(" ", strip=True).split())
-            if len(title) < 4 or title.lower() in {"view job", "see all jobs", "apply"}:
+            if len(title) < 4 or title.lower() in cls._IGNORED_ANCHOR_TEXTS:
                 continue
 
-            # Ambil blok baris tabel/card terdekat untuk mengekstrak company & location
             card = anchor.find_parent(["td", "div", "tr"]) or anchor
             lines = [ln.strip() for ln in card.get_text("\n").splitlines() if ln.strip()]
 
@@ -78,3 +78,18 @@ class LinkedInDigestProvider(BaseDigestProvider):
             )
 
         return items
+
+    @classmethod
+    def parse_job_detail(
+        cls,
+        html: str,
+        source_url: str,
+        message_id: str | None = None,
+    ) -> dict:
+        """Delegasikan parsing halaman detail LinkedIn ke LinkedInGuestAdapter."""
+        return LinkedInGuestAdapter.parse_job_detail(
+            html=html,
+            source_url=source_url,
+            message_id=message_id,
+            provider_name=cls.provider_name,
+        )

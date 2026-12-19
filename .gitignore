@@ -34,6 +34,7 @@ logs/*
 !logs/.gitkeep
 backups/*
 !backups/.gitkeep
+tmp/*
 
 # Python
 __pycache__/

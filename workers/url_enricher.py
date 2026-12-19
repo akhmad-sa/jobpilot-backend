@@ -10,7 +10,7 @@ from sqlalchemy.orm.attributes import flag_modified
 
 from app.core.database import AsyncSessionLocal
 from app.models import JobListing
-from integrations.directories import SingleJobUrlParser
+from integrations.directories import LinkedInGuestAdapter, SingleJobUrlParser
 
 logger = logging.getLogger(__name__)
 
@@ -80,6 +80,25 @@ async def _resolve_final_url(url: str) -> str:
     except Exception:
         return url
 
+async def _fetch_linkedin_detail(url: str) -> dict:
+    """Mengambil halaman guest LinkedIn lalu mem-parse lewat LinkedInGuestAdapter."""
+    headers = {
+        "User-Agent": (
+            "Mozilla/5.0 (X11; Linux x86_64) AppleWebKit/537.36 "
+            "(KHTML, like Gecko) Chrome/131.0.0.0 Safari/537.36"
+        ),
+        "Accept": "text/html,application/xhtml+xml,application/xml;q=0.9,*/*;q=0.8",
+        "Accept-Language": "en-US,en;q=0.9",
+    }
+    async with httpx.AsyncClient(
+        timeout=20.0, headers=headers, follow_redirects=True
+    ) as client:
+        res = await client.get(url)
+        res.raise_for_status()
+        return LinkedInGuestAdapter.parse_job_detail(
+            html=res.text,
+            source_url=url,
+        )
 
 async def run_enrichment_batch(batch_size: int = BATCH_SIZE) -> dict[str, int]:
     """
@@ -168,7 +187,40 @@ async def run_enrichment_batch(batch_size: int = BATCH_SIZE) -> dict[str, int]:
                         job.source_url = final_url.split("?")[0]
                         meta["is_tracking_redirect"] = False
 
-                parsed = await SingleJobUrlParser.parse_url(target_url)
+                if is_linkedin:
+                    parsed = await _fetch_linkedin_detail(target_url)
+                else:
+                    parsed = await SingleJobUrlParser.parse_url(target_url)
+                desc = (parsed.get("raw_description") or "").strip()
+
+                if len(desc) >= MIN_DESCRIPTION_LENGTH:
+                    job.raw_description = desc
+                    if parsed.get("location") and not job.location:
+                        job.location = parsed["location"]
+                    if parsed.get("country_code") and not job.country_code:
+                        job.country_code = parsed["country_code"]
+                    if parsed.get("is_remote"):
+                        job.is_remote = True
+
+                    # Salin metadata terstruktur LinkedIn tanpa menimpa provider/digest_message_id
+                    parsed_meta = parsed.get("normalized_data") or {}
+                    for key in (
+                        "employment_type",
+                        "seniority_level",
+                        "job_function",
+                        "industries",
+                    ):
+                        if parsed_meta.get(key) and not meta.get(key):
+                            meta[key] = parsed_meta[key]
+
+                    meta["enrichment_status"] = "ENRICHED"
+                    meta["enrichment_attempts"] = attempts + 1
+                    stats["enriched"] += 1
+                    logger.info("Enriched job %s (%s)", job.id, job.title[:50])
+                else:
+                    raise ValueError(
+                        f"Deskripsi terlalu pendek ({len(desc)} karakter) — kemungkinan login wall."
+                    )
                 desc = (parsed.get("raw_description") or "").strip()
 
                 if len(desc) >= MIN_DESCRIPTION_LENGTH:
