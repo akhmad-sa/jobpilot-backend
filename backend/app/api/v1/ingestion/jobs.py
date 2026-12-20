@@ -157,6 +157,30 @@ async def list_discovered_jobs(
             return "remote"
         return "onsite"
 
+    # Hitung metrik global sesuai hak akses user (tanpa terpotong limit/offset)
+    total_stmt = (
+        select(
+            func.count(JobListing.id).label("total"),
+            func.count(JobListing.id)
+            .filter(
+                or_(
+                    JobListing.is_remote.is_(True),
+                    JobListing.title.ilike("%remote%"),
+                )
+            )
+            .label("remote_total"),
+            func.count(JobListing.id)
+            .filter(JobListing.status == "DISCOVERED")
+            .label("ready_for_scoring"),
+        )
+        .outerjoin(JobSource, JobListing.source_id == JobSource.id)
+        .where(visibility_cond)
+    )
+    summary_row = (await db.execute(total_stmt)).one()
+    total_jobs_count = summary_row.total or 0
+    remote_jobs_count = summary_row.remote_total or 0
+    ready_scoring_count = summary_row.ready_for_scoring or 0
+
     return {
         "items": [
             {
@@ -188,4 +212,7 @@ async def list_discovered_jobs(
         ],
         "has_more": has_more,
         "next_offset": offset + len(items),
+        "total_count": total_jobs_count,
+        "remote_count": remote_jobs_count,
+        "ready_for_scoring_count": ready_scoring_count,
     }

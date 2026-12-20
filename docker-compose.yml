@@ -11,16 +11,16 @@ services:
       POSTGRES_PASSWORD: ${POSTGRES_PASSWORD}
     command: >
       postgres
-      -c shared_buffers=128MB
-      -c effective_cache_size=256MB
-      -c maintenance_work_mem=64MB
-      -c work_mem=4MB
-      -c max_connections=30
+      -c shared_buffers=256MB
+      -c effective_cache_size=512MB
+      -c maintenance_work_mem=128MB
+      -c work_mem=8MB
+      -c max_connections=40
     volumes:
       - jobpilot_pgdata:/var/lib/postgresql/data
       - ./database/migrations:/docker-entrypoint-initdb.d:ro
-    mem_limit: 512m
-    mem_reservation: 256m
+    mem_limit: 1g
+    mem_reservation: 512m
     networks:
       - jobpilot_internal
     healthcheck:
@@ -43,16 +43,16 @@ services:
     container_name: jobpilot-api
     restart: unless-stopped
     env_file: .env
-    environment:
-      - PYTHONPATH=/app
-    command: uvicorn app.main:app --host 0.0.0.0 --port 8000 --workers 1 --proxy-headers --forwarded-allow-ips="*"
+    command: uvicorn app.main:app --host 0.0.0.0 --port 8000 --workers 2
     volumes:
+      - ./backend/app:/app/app
+      - ./integrations:/app/integrations
       - ./storage:/app/storage
       - ./logs:/app/logs
     depends_on:
       jobpilot-db:
         condition: service_healthy
-    mem_limit: 512m
+    mem_limit: 1g
     mem_reservation: 256m
     networks:
       - jobpilot_internal
@@ -78,17 +78,19 @@ services:
     container_name: jobpilot-worker
     restart: unless-stopped
     env_file: .env
-    environment:
-      - PYTHONPATH=/app
     command: python -m workers.main
     volumes:
+      - ./backend/app:/app/app
+      - ./workers:/app/workers
+      - ./integrations:/app/integrations
       - ./storage:/app/storage
       - ./logs:/app/logs
     depends_on:
       jobpilot-db:
         condition: service_healthy
-    mem_limit: 512m
+    mem_limit: 1g
     mem_reservation: 256m
+    shm_size: 256m
     networks:
       - jobpilot_internal
       - mail_network
@@ -107,26 +109,19 @@ services:
       - N8N_HOST=0.0.0.0
       - N8N_PORT=5678
       - N8N_PROTOCOL=http
-      - NODE_OPTIONS=--max-old-space-size=384
+      - NODE_OPTIONS=--max-old-space-size=512
       - EXECUTIONS_DATA_PRUNE=true
       - EXECUTIONS_DATA_MAX_AGE=72
       - N8N_DIAGNOSTICS_ENABLED=false
       - EXECUTIONS_DATA_SAVE_ON_SUCCESS=none
-      - GENERIC_TIMEZONE=Asia/Jakarta
-      - TZ=Asia/Jakarta
-    ports:
-      - "127.0.0.1:5678:5678"
     volumes:
       - jobpilot_n8n_data:/home/node/.n8n
       - ./workflows:/workflows:ro
-    depends_on:
-      jobpilot-api:
-        condition: service_healthy
-    mem_limit: 512m
+    mem_limit: 768m
     mem_reservation: 256m
     networks:
       - jobpilot_internal
-      - mail_network
+      - web_network
     logging:
       driver: "json-file"
       options:

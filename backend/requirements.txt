@@ -26,3 +26,6 @@ beautifulsoup4==4.12.3
 pypdf==5.1.0
 python-docx==1.1.2
 markdown==3.7
+
+# --- Playwright for Browser Automation (Fase 4) ---
+playwright

@@ -1,5 +1,5 @@
 import httpx
-from bs4 import BeautifulSoup
+from ..cleaner import clean_html
 from ..schema import NormalizedJobItem
 
 
@@ -35,7 +35,7 @@ class ArbeitnowAdapter:
             title = (item.get("title") or "").strip()
             company = (item.get("company_name") or "Unknown Company").strip()
             raw_html = item.get("description") or ""
-            clean_desc = " ".join(BeautifulSoup(raw_html, "html.parser").get_text(" ").split())
+            clean_desc = clean_html(raw_html)
             combined = f"{title} {clean_desc[:500]}".lower()
 
             if exc and any(bad in combined for bad in exc):

@@ -36,6 +36,24 @@ BOARD_PRESETS = {
         "feed_url": "https://www.linkedin.com/jobs-guest/jobs/api/seeMoreJobPostings/search",
         "country_code": None,
     },
+    "jobstreet_id": {
+      "source_type": "directory",
+      "default_name": "JobStreet Indonesia",
+      "feed_url": "https://id.jobstreet.com",
+      "country_code": "ID",
+  },
+  "seek_nz": {
+      "source_type": "directory",
+      "default_name": "SEEK New Zealand",
+      "feed_url": "https://www.seek.co.nz",
+      "country_code": "NZ",
+  },
+  "seek_au": {
+      "source_type": "directory",
+      "default_name": "SEEK Australia",
+      "feed_url": "https://www.seek.com.au",
+      "country_code": "AU",
+  },
 }
 
 

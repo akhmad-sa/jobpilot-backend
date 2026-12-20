@@ -17,7 +17,7 @@ Fase pertama berfokus pada pembentukan fondasi infrastruktur yang terisolasi, he
    * Menyuntikkan data awal entitas `Personal Workspace` dengan UUID `00000000-0000-0000-0000-000000000001`.
 
 3. **Konfigurasi Backend FastAPI & Worker (`backend/app/`):**
-   * Mengonfigurasi `config.py` menggunakan Pydantic `BaseSettings` dan `database.py` menggunakan mesin asinkron SQLAlchemy (`asyncpg`) dengan *connection pool* terukur (`pool_size=5`).
+   * Mengonfigurasi `config.py` menggunakan Pydantic `BaseSettings` dan `database.py` menggunakan mesin asinkron SQLAlchemy (`asyncpg`) dengan *connection pool* terukur (`pool_size=8`).
    * Menyediakan endpoint diagnostik `GET /api/v1/health` dan dokumentasi OpenAPI `/api/v1/docs`.
 
 4. **Inisialisasi Frontend Next.js (`next.config.mjs`):**

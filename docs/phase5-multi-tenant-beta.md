@@ -13,7 +13,7 @@ Fase kelima mempersiapkan transisi JobPilot dari alat bantu personal menjadi pla
 
 2. **Paket Langganan & Pembatasan Kuota Bulanan:**
    * Mengaktifkan pembedaan paket pada tabel `tenants` (`personal` dan `pilot_beta`).
-   * Menerapkan pembatasan kuota eksekusi pemrosesan LLM dan generasi dokumen per penyewa per bulan agar beban komputasi tetap aman di dalam batas server 2 vCPU / RAM 4 GB.
+   * Menerapkan pembatasan kuota eksekusi pemrosesan LLM dan generasi dokumen per penyewa per bulan agar beban komputasi tetap aman di dalam batas server 4 vCPU / RAM 8 GB.
 
 3. **Alur *Onboarding* Pengguna Baru:**
    * Membangun halaman panduan penyiapan awal di frontend untuk pengguna baru: unggah CV pertama, pilih negara target dan otorisasi kerja, serta hubungkan akun email/IMAP beserta label pantauannya.

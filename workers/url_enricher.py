@@ -10,7 +10,7 @@ from sqlalchemy.orm.attributes import flag_modified
 
 from app.core.database import AsyncSessionLocal
 from app.models import JobListing
-from integrations.directories import LinkedInGuestAdapter, SingleJobUrlParser
+from integrations.directories import LinkedInGuestAdapter, SingleJobUrlParser, SeekAdapter, BrowserFetcher, CloudflareChallengeError, is_cloudflare_challenge
 
 logger = logging.getLogger(__name__)
 
@@ -22,6 +22,9 @@ DEFAULT_JITTER_SECONDS = (2.0, 5.0)
 LINKEDIN_JITTER_SECONDS = (10.0, 25.0)
 LINKEDIN_MAX_PER_BATCH = 2
 LINKEDIN_COOLDOWN_SECONDS = 1800  # 30 menit
+
+BROWSER_FALLBACK_ENABLED = True
+BROWSER_MAX_PER_BATCH = 2
 
 # State cooldown di memori worker (per domain)
 _domain_cooldown_until: dict[str, datetime] = {}
@@ -49,7 +52,6 @@ def _is_domain_cooling_down(domain: str) -> tuple[bool, int]:
     _domain_cooldown_until.pop(key, None)
     return False, 0
 
-
 def _activate_domain_cooldown(domain: str, seconds: int = LINKEDIN_COOLDOWN_SECONDS) -> None:
     key = "linkedin.com" if _is_linkedin_domain(domain) else domain
     _domain_cooldown_until[key] = datetime.now(timezone.utc) + timedelta(seconds=seconds)
@@ -58,7 +60,6 @@ def _activate_domain_cooldown(domain: str, seconds: int = LINKEDIN_COOLDOWN_SECO
         key,
         max(1, seconds // 60),
     )
-
 
 async def _resolve_final_url(url: str) -> str:
     """Mengikuti redirect (mis. tracking link SendGrid SEEK) untuk mendapatkan URL tujuan."""
@@ -100,6 +101,24 @@ async def _fetch_linkedin_detail(url: str) -> dict:
             source_url=url,
         )
 
+def _parse_html_by_domain(html: str, target_url: str, is_linkedin: bool) -> dict:
+    if is_linkedin:
+        return LinkedInGuestAdapter.parse_job_detail(html=html, source_url=target_url)
+    if any(dom in target_url.lower() for dom in ("seek.co.nz", "seek.com.au", "jobstreet.com")):
+        return SeekAdapter.parse_job_detail(html=html, source_url=target_url)
+    # Fallback umum dari HTML yang sudah dirender browser
+    from bs4 import BeautifulSoup
+
+    soup = BeautifulSoup(html or "", "html.parser")
+    for tag in soup(["script", "style", "noscript", "nav", "footer", "header"]):
+        tag.decompose()
+    text = "\n".join(
+        " ".join(ln.split())
+        for ln in soup.get_text(separator="\n").splitlines()
+        if ln.strip()
+    )
+    return {"raw_description": text, "normalized_data": {}}
+
 async def run_enrichment_batch(batch_size: int = BATCH_SIZE) -> dict[str, int]:
     """
     Mengambil batch kecil job_listings berstatus PENDING_URL_FETCH,
@@ -134,6 +153,7 @@ async def run_enrichment_batch(batch_size: int = BATCH_SIZE) -> dict[str, int]:
         seen_domains: set[str] = set()
 
         for job in jobs:
+            browser_count = 0
             if processed_count >= batch_size:
                 break
 
@@ -194,6 +214,8 @@ async def run_enrichment_batch(batch_size: int = BATCH_SIZE) -> dict[str, int]:
                 desc = (parsed.get("raw_description") or "").strip()
 
                 if len(desc) >= MIN_DESCRIPTION_LENGTH:
+                    if is_cloudflare_challenge(desc):
+                        raise CloudflareChallengeError("Cloudflare challenge detected")
                     job.raw_description = desc
                     if parsed.get("location") and not job.location:
                         job.location = parsed["location"]
@@ -253,6 +275,58 @@ async def run_enrichment_batch(batch_size: int = BATCH_SIZE) -> dict[str, int]:
                     meta["last_enrichment_error"] = str(exc)[:300]
 
                     if attempts >= MAX_ATTEMPTS:
+                        # Upaya terakhir: headless browser (hanya jika kuota batch masih tersedia)
+                        if (
+                            BROWSER_FALLBACK_ENABLED
+                            and browser_count < BROWSER_MAX_PER_BATCH
+                            and target_url
+                        ):
+                            browser_count += 1
+                            try:
+                                logger.info(
+                                    "Mencoba headless browser fallback untuk job %s (%s)",
+                                    job.id,
+                                    target_url,
+                                )
+                                rendered_html = await BrowserFetcher(target_url)
+                                if is_cloudflare_challenge(rendered_html):
+                                    raise CloudflareChallengeError("Cloudflare challenge detected")
+
+                                parsed_b = _parse_html_by_domain(rendered_html, target_url, is_linkedin)
+                                desc_b = (parsed_b.get("raw_description") or "").strip()
+
+                                if len(desc_b) >= MIN_DESCRIPTION_LENGTH and not is_cloudflare_challenge(desc_b):
+                                    job.raw_description = desc_b
+                                    if parsed_b.get("location") and not job.location:
+                                        job.location = parsed_b["location"]
+                                    if parsed_b.get("country_code") and not job.country_code:
+                                        job.country_code = parsed_b["country_code"]
+                                    if parsed_b.get("is_remote"):
+                                        job.is_remote = True
+
+                                    meta["enrichment_status"] = "ENRICHED"
+                                    meta["enriched_via"] = "headless_browser"
+                                    stats["enriched"] += 1
+                                    job.normalized_data = meta
+                                    flag_modified(job, "normalized_data")
+                                    continue
+                            except CloudflareChallengeError as cf_exc:
+                                # Langsung fallback tanpa menimpa job.raw_description + cooldown domain
+                                _activate_domain_cooldown(domain, LINKEDIN_COOLDOWN_SECONDS)
+                                meta["fallback_reason"] = "cloudflare_challenge"
+                                meta["last_browser_error"] = str(cf_exc)
+                                logger.warning(
+                                    "Cloudflare challenge untuk job %s (%s) — mempertahankan deskripsi awal.",
+                                    job.id,
+                                    domain,
+                                )
+                            except Exception as b_exc:
+                                meta["last_browser_error"] = str(b_exc)[:300]
+                                logger.warning(
+                                    "Headless browser fallback gagal untuk job %s: %s",
+                                    job.id,
+                                    b_exc,
+                                )
                         meta["enrichment_status"] = "FALLBACK_HEADLINE"
                         stats["fallback"] += 1
                         logger.warning(

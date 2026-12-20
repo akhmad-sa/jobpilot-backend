@@ -6,7 +6,7 @@
 
 ## 1. Ide Rancangan & Batasan Arsitektur
 
-* **Efisiensi Sumber Daya Server:** Seluruh layanan dirancang agar berjalan stabil pada spesifikasi target server **2 vCPU dan RAM 4 GB** (dapat disimulasikan secara lokal dengan batas RAM 3 GB).
+* **Efisiensi Sumber Daya Server:** Seluruh layanan dirancang agar berjalan stabil pada spesifikasi target server **4 vCPU dan RAM 8 GB (7.76 GiB, Swap 2 GB)** (dapat disimulasikan secara lokal dengan batas RAM 3–4 GB).
 * **Isolasi Kontainer & Jaringan Docker:** Sistem dipisahkan menjadi dua direktori rilis (`<BACKEND_ROOT>/` untuk layanan inti dan `<FRONTEND_ROOT>/` untuk frontend) yang berkomunikasi melalui jaringan internal terisolasi (`<INTERNAL_NETWORK>`), jaringan *reverse proxy* (`<WEB_PROXY_NETWORK>`), dan jaringan server email (`<SMTP_NETWORK>`).
 * **Arsitektur AI Modular (Tanpa Model Lokal Berat):** Pemrosesan LLM dialihkan melalui API eksternal (gateway LLM yang dapat dikonfigurasi) agar memori RAM kontainer tetap terjaga di bawah batas alokasi.
 * **Kesiapan Multi-Tenant:** Skema database menggunakan UUID dan isolasi kolom `tenant_id` sejak hari pertama, dengan *seed data* bawaan `Personal Workspace` (`00000000-0000-0000-0000-000000000001`).
@@ -15,11 +15,11 @@
 
 | Kontainer | Layanan | Batas Memori | Reservasi |
 | :--- | :--- | :---: | :---: |
-| `jobpilot-db` | PostgreSQL 16 + `pgvector` | 512 MB | 256 MB |
-| `jobpilot-api` | FastAPI Backend (`/api/v1`) | 512 MB | 256 MB |
-| `jobpilot-worker` | Pemroses Latar Belakang Python | 512 MB | 256 MB |
-| `jobpilot-n8n` | Mesin Otomasi Alur Kerja | 512 MB | 256 MB |
-| `jobpilot-web` | Frontend Next.js (*Standalone Mode*) | 350 MB | 192 MB |
+| `jobpilot-db` | PostgreSQL 16 + `pgvector` | 1 G | 512 MB |
+| `jobpilot-api` | FastAPI Backend (`/api/v1`) | 1 G | 256 MB |
+| `jobpilot-worker` | Pemroses Latar Belakang Python | 1 G | 256 MB |
+| `jobpilot-n8n` | Mesin Otomasi Alur Kerja | 768 MB | 256 MB |
+| `jobpilot-web` | Frontend Next.js (*Standalone Mode*) | 512 MB | 128 MB |
 
 ---
 

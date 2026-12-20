@@ -20,6 +20,7 @@ from integrations.directories import (
     NormalizedJobItem,
     RssJobBoardAdapter,
     WorkInFinlandAdapter,
+    SeekAdapter,
 )
 from integrations.gmail import GmailAuthService, GmailFetcherService
 from integrations.imap import ImapIngestionClient
@@ -31,6 +32,9 @@ DIRECTORY_ADAPTERS = {
     "arbeitnow": ArbeitnowAdapter,
     "workinfinland": WorkInFinlandAdapter,
     "linkedin": LinkedInGuestAdapter,
+    "seek_nz": SeekAdapter,
+    "seek_au": SeekAdapter,
+    "jobstreet_id": SeekAdapter,
 }
 logger = logging.getLogger(__name__)
 
@@ -162,6 +166,10 @@ async def sync_all_sources(
                 source.config = updated_cfg
                 flag_modified(source, "config")
                 await db.commit()
+
+            if provider in ("jobstreet_id", "seek_nz", "seek_au"):
+                kwargs["country"] = provider.split("_")[-1]
+                kwargs["location"] = cfg.get("location", "")
 
         elif source.source_type == "rss" and cfg.get("feed_url"):
             items = await RssJobBoardAdapter.fetch_feed(
