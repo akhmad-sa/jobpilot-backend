@@ -3,6 +3,13 @@ import re
 from urllib.parse import urlparse
 import httpx
 from bs4 import BeautifulSoup
+
+from app.core.filters import (
+    clean_plain_text,
+    extract_clean_job_text,
+    matches_keyword_rules,
+    normalize_keywords,
+)
 from ..schema import NormalizedJobItem
 
 logger = logging.getLogger(__name__)
@@ -12,6 +19,7 @@ class LinkedInGuestAdapter:
     DEFAULT_API_URL = (
         "https://www.linkedin.com/jobs-guest/jobs/api/seeMoreJobPostings/search"
     )
+    # Selektor khusus DOM LinkedIn Guest View (tag global ditangani app.core.filters)
     _NOISE_SELECTORS = (
         "#base-contextual-sign-in-modal, "
         ".top-level-modal-container, "
@@ -19,8 +27,7 @@ class LinkedInGuestAdapter:
         ".similar-jobs, "
         ".find-a-referral, "
         ".show-more-less-html__button, "
-        ".show-more-less-button, "
-        "script, style, noscript, iframe"
+        ".show-more-less-button"
     )
     _COUNTRY_MAP = (
         ("finland", "FI"),
@@ -69,8 +76,7 @@ class LinkedInGuestAdapter:
         limit: int = 15,
     ) -> list[NormalizedJobItem]:
         target_url = (api_url or cls.DEFAULT_API_URL).strip()
-        inc = [k.strip() for k in (include_keywords or []) if k.strip()]
-        exc = [k.strip().lower() for k in (exclude_keywords or []) if k.strip()]
+        inc = normalize_keywords(include_keywords)
 
         # Gabungkan maksimal 3 kata kunci teratas dengan OR agar cukup 1 HTTP request
         keywords_query = (
@@ -129,14 +135,14 @@ class LinkedInGuestAdapter:
             if not title_el or not link_el:
                 continue
 
-            title = " ".join(title_el.get_text(" ").split())
+            title = clean_plain_text(title_el.get_text(" "))
             company = (
-                " ".join(company_el.get_text(" ").split())
+                clean_plain_text(company_el.get_text(" "))
                 if company_el
                 else "Company on LinkedIn"
             )
             job_loc = (
-                " ".join(loc_el.get_text(" ").split())
+                clean_plain_text(loc_el.get_text(" "))
                 if loc_el
                 else (location or "Remote")
             )
@@ -147,12 +153,12 @@ class LinkedInGuestAdapter:
                 continue
             seen_urls.add(canonical_url)
 
-            combined = f"{title} {company} {job_loc}".lower()
+            combined = f"{title} {company} {job_loc}"
             is_remote = remote_only or any(
-                w in combined for w in ("remote", "work from home", "wfh")
+                w in combined.lower() for w in ("remote", "work from home", "wfh")
             )
 
-            if exc and any(bad in combined for bad in exc):
+            if not matches_keyword_rules(combined, exclude_keywords=exclude_keywords):
                 continue
 
             summary_desc = f"{title} — {company} ({job_loc})."
@@ -191,7 +197,7 @@ class LinkedInGuestAdapter:
     ) -> dict:
         """
         Parse halaman detail lowongan LinkedIn (guest view) dengan membuang
-        modal login, tombol UI, dan menjaga struktur newline agar rapi di JobCard.
+        modal login & tombol UI, lalu membersihkan deskripsi via app.core.filters.
         """
         soup = BeautifulSoup(html or "", "html.parser")
 
@@ -217,7 +223,6 @@ class LinkedInGuestAdapter:
                     " ", strip=True
                 )
 
-        # Targetkan div markup terlebih dahulu (gunakan 'or', bukan koma di select_one)
         desc_el = (
             soup.select_one("section.description div.show-more-less-html__markup")
             or soup.select_one("div.show-more-less-html__markup")
@@ -226,28 +231,17 @@ class LinkedInGuestAdapter:
 
         raw_description = ""
         if desc_el:
-            for noise in desc_el.select("button, icon, svg"):
+            for noise in desc_el.select("icon"):
                 noise.decompose()
+            raw_description = extract_clean_job_text(str(desc_el))
 
-            for li in desc_el.find_all("li"):
-                li_text = " ".join(li.get_text(" ", strip=True).split())
-                if li_text:
-                    li.clear()
-                    li.string = f"- {li_text}"
-
-            lines = [
-                " ".join(ln.split())
-                for ln in desc_el.get_text(separator="\n").splitlines()
-            ]
-            raw_description = "\n".join(ln for ln in lines if ln).strip()
-
-        location = location_el.get_text(" ", strip=True) if location_el else None
+        location = clean_plain_text(location_el.get_text(" ")) if location_el else None
         combined = f"{raw_description} {location or ''}".lower()
 
         return {
             "external_id": ext_id,
-            "title": title_el.get_text(" ", strip=True) if title_el else "",
-            "company": company_el.get_text(" ", strip=True) if company_el else "",
+            "title": clean_plain_text(title_el.get_text(" ")) if title_el else "",
+            "company": clean_plain_text(company_el.get_text(" ")) if company_el else "",
             "location": location,
             "country_code": cls._detect_country_code(location),
             "is_remote": "remote" in combined or "work from home" in combined,

@@ -3,6 +3,7 @@ import html
 from urllib.parse import urlparse
 import httpx
 from ..schema import NormalizedJobItem
+from app.core.filters import clean_plain_text, matches_keyword_rules
 
 
 class WorkInFinlandAdapter:
@@ -65,24 +66,24 @@ class WorkInFinlandAdapter:
         results: list[NormalizedJobItem] = []
 
         for job in raw_jobs:
-            title = html.unescape((job.get("title") or "").strip())
+            title = clean_plain_text(job.get("title") or "")
             if not title:
                 continue
 
             employer = job.get("employer") or {}
-            company = html.unescape((employer.get("name") or "Employer in Finland").strip())
-            city = html.unescape((employer.get("city") or "").strip())
+            company = clean_plain_text(employer.get("name") or "Employer in Finland")
+            city = clean_plain_text(employer.get("city") or "")
             location = f"{city}, Finland" if city else "Finland"
             ext_url = (job.get("externalUrl") or "").strip()
             expire_date = job.get("expireDate")
             logo_url = (employer.get("imageUrl") or "").strip() or None
 
-            combined = f"{title} {company} {location}".lower()
-            is_remote = "remote" in combined
+            combined = f"{title} {company} {location}"
+            is_remote = "remote" in combined.lower()
 
             if remote_only and not is_remote:
                 continue
-            if exc and any(bad in combined for bad in exc):
+            if not matches_keyword_rules(combined, exclude_keywords=exclude_keywords):
                 continue
 
             summary_desc = f"{title} — {company} ({location})."

@@ -10,18 +10,14 @@ from app.core.database import get_db
 from app.models import AuditLog, JobSource, User, UserSourceSubscription
 from integrations.gmail import GmailAuthService, GmailLabelService
 
+from app.core.filters import (
+    DEFAULT_EXCLUDE_KEYWORDS,
+    DEFAULT_INCLUDE_KEYWORDS,
+    normalize_keywords,
+)
+
 router = APIRouter()
 SHARED_CATALOG_TENANT_ID = uuid.UUID("00000000-0000-0000-0000-000000000001")
-
-DEFAULT_INCLUDE_KEYWORDS = [    
-    "job", "hiring", "vacancy", "role", "lowongan", "karir", "career",
-]
-DEFAULT_EXCLUDE_KEYWORDS = [
-    "unsubscribe", "receipt", "invoice", "password reset", "otp", "verification code", "thank you for applying", "update on your application",
-    "application received", "application status", "interview schedule", "interview invitation", "interview confirmation", "interview feedback",
-    "hired near you", "open to work"
-]
-
 
 class UpdateSourceRulesRequest(BaseModel):
     watch_labels: list[str] = []
@@ -140,8 +136,8 @@ async def update_source_rules(
 
     cfg = dict(source.config or {})
     cfg["watch_labels"] = [l.strip() for l in payload.watch_labels if l.strip()]
-    cfg["include_keywords"] = [k.strip() for k in payload.include_keywords if k.strip()]
-    cfg["exclude_keywords"] = [k.strip() for k in payload.exclude_keywords if k.strip()]
+    cfg["include_keywords"] = normalize_keywords(payload.include_keywords)
+    cfg["exclude_keywords"] = normalize_keywords(payload.exclude_keywords)
 
     if payload.location is not None:
         cfg["location"] = payload.location.strip()

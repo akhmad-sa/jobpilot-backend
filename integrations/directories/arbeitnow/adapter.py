@@ -1,5 +1,6 @@
 import httpx
-from ..cleaner import clean_html
+
+from app.core.filters import extract_clean_job_text, matches_keyword_rules
 from ..schema import NormalizedJobItem
 
 
@@ -15,17 +16,13 @@ class ArbeitnowAdapter:
         remote_only: bool = False,
         limit: int = 25,
     ) -> list[NormalizedJobItem]:
-        url = (api_url or "").strip()
-        if not url.startswith(("http://", "https://")):
-            url = cls.DEFAULT_API_URL
+        url = api_url or cls.DEFAULT_API_URL
         async with httpx.AsyncClient(timeout=20.0) as client:
             res = await client.get(url)
             res.raise_for_status()
             payload = res.json().get("data", [])
 
         results: list[NormalizedJobItem] = []
-        inc = [k.lower() for k in (include_keywords or [])]
-        exc = [k.lower() for k in (exclude_keywords or [])]
 
         for item in payload:
             is_remote = bool(item.get("remote", False))
@@ -34,32 +31,35 @@ class ArbeitnowAdapter:
 
             title = (item.get("title") or "").strip()
             company = (item.get("company_name") or "Unknown Company").strip()
-            raw_html = item.get("description") or ""
-            clean_desc = clean_html(raw_html)
-            combined = f"{title} {clean_desc[:500]}".lower()
+            clean_desc = extract_clean_job_text(item.get("description") or "")
+            combined = f"{title} {clean_desc[:500]}"
 
-            if exc and any(bad in combined for bad in exc):
-                continue
-            if inc and not any(kw in combined for kw in inc):
+            if not matches_keyword_rules(
+                combined,
+                include_keywords=include_keywords,
+                exclude_keywords=exclude_keywords,
+            ):
                 continue
 
             location = item.get("location") or ("Remote" if is_remote else None)
-            results.append({
-                "external_id": item.get("slug"),
-                "title": title[:250],
-                "company": company[:250],
-                "location": location[:250] if location else None,
-                "country_code": "DE" if location and "germany" in location.lower() else None,
-                "is_remote": is_remote,
-                "source_url": item.get("url"),
-                "raw_description": clean_desc or title,
-                "normalized_data": {
-                    "provider": "arbeitnow",
-                    "tags": item.get("tags", []),
-                    "employment_type": ", ".join(item.get("job_types", [])) or None,
-                    "posted_at": item.get("created_at"),
-                },
-            })
+            results.append(
+                {
+                    "external_id": item.get("slug"),
+                    "title": title[:250],
+                    "company": company[:250],
+                    "location": location[:250] if location else None,
+                    "country_code": "DE" if location and "germany" in location.lower() else None,
+                    "is_remote": is_remote,
+                    "source_url": item.get("url"),
+                    "raw_description": clean_desc or title,
+                    "normalized_data": {
+                        "provider": "arbeitnow",
+                        "tags": item.get("tags", []),
+                        "employment_type": ", ".join(item.get("job_types", [])) or None,
+                        "posted_at": item.get("created_at"),
+                    },
+                }
+            )
             if len(results) >= limit:
                 break
 

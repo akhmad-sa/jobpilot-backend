@@ -1,22 +1,18 @@
-import html
 import warnings
-from bs4 import BeautifulSoup, MarkupResemblesLocatorWarning
+from bs4 import MarkupResemblesLocatorWarning
+
+from app.core.filters import clean_plain_text, extract_clean_job_text
 
 warnings.filterwarnings("ignore", category=MarkupResemblesLocatorWarning)
 
 
 def clean_html(raw_text: str | None) -> str:
+    """Bersihkan HTML/teks mentah lowongan menggunakan pipeline app.core.filters."""
     text = (raw_text or "").strip()
     if not text:
         return ""
 
-    # Jika tidak mengandung tag HTML, langsung unescape entitas & rapikan spasi
     if "<" not in text or ">" not in text:
-        return " ".join(html.unescape(text).split())
+        return clean_plain_text(text)
 
-    soup = BeautifulSoup(text, "html.parser")
-    for tag in soup(["script", "style", "head", "meta", "noscript"]):
-        tag.decompose()
-
-    cleaned = soup.get_text(separator=" ")
-    return " ".join(html.unescape(cleaned).split())
+    return extract_clean_job_text(text)

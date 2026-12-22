@@ -6,6 +6,11 @@ from urllib.parse import urljoin, urlparse
 import httpx
 from bs4 import BeautifulSoup
 
+from app.core.filters import (
+    clean_plain_text,
+    extract_clean_job_text,
+    matches_keyword_rules,
+)
 from ..schema import NormalizedJobItem
 from .countries import SEEK_COUNTRIES, SeekCountryConfig, resolve_country_by_url
 
@@ -105,8 +110,6 @@ class SeekAdapter:
                 location=location,
             )
 
-        exc = [k.strip().lower() for k in (exclude_keywords or []) if k.strip()]
-
         try:
             async with httpx.AsyncClient(
                 timeout=20.0,
@@ -146,37 +149,27 @@ class SeekAdapter:
                 continue
 
             company_el = card.select_one("a[data-automation='jobCompany']")
-            loc_el = card.select_one("a[data-automation='jobLocation'], span[data-automation='jobLocation']")
+            loc_el = card.select_one(
+                "a[data-automation='jobLocation'], span[data-automation='jobLocation']"
+            )
             salary_el = card.select_one("span[data-automation='jobSalary']")
             snippet_el = card.select_one("span[data-automation='jobShortDescription']")
             date_el = card.select_one("span[data-automation='jobListingDate']")
 
-            title = " ".join(title_el.get_text(" ", strip=True).split())
+            title = clean_plain_text(title_el.get_text(" "))
             company = (
-                " ".join(company_el.get_text(" ", strip=True).split())
+                clean_plain_text(company_el.get_text(" "))
                 if company_el
                 else cfg["default_company_label"]
             )
             job_loc = (
-                " ".join(loc_el.get_text(" ", strip=True).split())
+                clean_plain_text(loc_el.get_text(" "))
                 if loc_el
                 else (location or cfg["brand"])
             )
-            salary = (
-                " ".join(salary_el.get_text(" ", strip=True).split())
-                if salary_el
-                else None
-            )
-            snippet = (
-                " ".join(snippet_el.get_text(" ", strip=True).split())
-                if snippet_el
-                else ""
-            )
-            posted_at = (
-                " ".join(date_el.get_text(" ", strip=True).split())
-                if date_el
-                else None
-            )
+            salary = clean_plain_text(salary_el.get_text(" ")) if salary_el else None
+            snippet = clean_plain_text(snippet_el.get_text(" ")) if snippet_el else ""
+            posted_at = clean_plain_text(date_el.get_text(" ")) if date_el else None
 
             ext_id, canonical_url = cls._canonicalize_job_url(
                 title_el.get("href") or "", cfg
@@ -185,12 +178,13 @@ class SeekAdapter:
                 continue
             seen_urls.add(canonical_url)
 
-            combined = f"{title} {company} {job_loc} {snippet}".lower()
-            if exc and any(bad in combined for bad in exc):
+            combined = f"{title} {company} {job_loc} {snippet}"
+            if not matches_keyword_rules(combined, exclude_keywords=exclude_keywords):
                 continue
 
             is_remote = remote_only or any(
-                w in combined for w in ("remote", "work from home", "wfh", "jarak jauh")
+                w in combined.lower()
+                for w in ("remote", "work from home", "wfh", "jarak jauh")
             )
 
             desc_parts = [f"{title} — {company} ({job_loc})."]
@@ -257,26 +251,17 @@ class SeekAdapter:
         desc_el = soup.select_one("div[data-automation='jobAdDetails']")
 
         if title_el:
-            title = title_el.get_text(" ", strip=True)
+            title = clean_plain_text(title_el.get_text(" "))
         if company_el:
-            company = company_el.get_text(" ", strip=True)
+            company = clean_plain_text(company_el.get_text(" "))
         if loc_el:
-            location = loc_el.get_text(" ", strip=True)
+            location = clean_plain_text(loc_el.get_text(" "))
         if salary_el:
-            salary = salary_el.get_text(" ", strip=True)
+            salary = clean_plain_text(salary_el.get_text(" "))
         if work_type_el:
-            work_type = work_type_el.get_text(" ", strip=True)
+            work_type = clean_plain_text(work_type_el.get_text(" "))
         if desc_el:
-            for li in desc_el.find_all("li"):
-                txt = " ".join(li.get_text(" ", strip=True).split())
-                if txt:
-                    li.clear()
-                    li.string = f"- {txt}"
-            lines = [
-                " ".join(ln.split())
-                for ln in desc_el.get_text(separator="\n").splitlines()
-            ]
-            raw_description = "\n".join(ln for ln in lines if ln).strip()
+            raw_description = extract_clean_job_text(str(desc_el))
 
         # 2. Fallback ke Schema.org JSON-LD jika elemen HTML tidak lengkap
         if not raw_description:
@@ -285,18 +270,22 @@ class SeekAdapter:
                     data = json.loads(script.string or "{}")
                     if isinstance(data, list):
                         data = next(
-                            (d for d in data if d.get("@type") == "JobPosting"), {}
+                            (
+                                d
+                                for d in data
+                                if isinstance(d, dict) and d.get("@type") == "JobPosting"
+                            ),
+                            {},
                         )
-                    if data.get("@type") == "JobPosting":
-                        title = title or (data.get("title") or "")
+                    if isinstance(data, dict) and data.get("@type") == "JobPosting":
+                        title = title or clean_plain_text(data.get("title") or "")
                         org = data.get("hiringOrganization") or {}
-                        company = company or (
+                        company = company or clean_plain_text(
                             org.get("name") if isinstance(org, dict) else str(org)
                         )
-                        desc_html = data.get("description") or ""
-                        raw_description = BeautifulSoup(
-                            desc_html, "html.parser"
-                        ).get_text(separator="\n", strip=True)
+                        raw_description = extract_clean_job_text(
+                            data.get("description") or ""
+                        )
                         break
                 except Exception:
                     continue
