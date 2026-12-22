@@ -1,3 +1,4 @@
+import html
 from bs4 import BeautifulSoup
 from .content_extractor import extract_structured_text, select_content_root
 from .dom_rules import strip_noise_elements
@@ -11,15 +12,17 @@ from .text_rules import sanitize_text
 
 
 def extract_clean_job_text(raw_html: str) -> str:
-    """Pipeline lengkap: bersihkan DOM -> isolasi kontainer utama -> ekstrak & sanitasi teks."""
+    """Pipeline lengkap: unescape -> bersihkan DOM -> isolasi kontainer -> sanitasi teks."""
     if not raw_html:
         return ""
 
-    # Jika input sudah berupa plain text tanpa tag HTML, langsung sanitasi teksnya
-    if "<" not in raw_html or ">" not in raw_html:
-        return sanitize_text(raw_html)
+    # Unescape dulu agar entity seperti &lt;p&gt; ikut terdeteksi sebagai HTML
+    decoded = html.unescape(raw_html)
 
-    soup = BeautifulSoup(raw_html, "html.parser")
+    if "<" not in decoded or ">" not in decoded:
+        return sanitize_text(decoded)
+
+    soup = BeautifulSoup(decoded, "html.parser")
     strip_noise_elements(soup)
     root = select_content_root(soup)
     structured = extract_structured_text(root)
