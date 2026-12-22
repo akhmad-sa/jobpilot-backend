@@ -191,7 +191,7 @@ async def sync_all_sources(
                         access_token=cfg["access_token"],
                         watch_labels=watch_labels,
                         include_keywords=include_kw,
-                        max_results=15,
+                        max_results=30,
                     )
                 except Exception:
                     if cfg.get("refresh_token"):
@@ -203,7 +203,7 @@ async def sync_all_sources(
                             access_token=cfg["access_token"],
                             watch_labels=watch_labels,
                             include_keywords=include_kw,
-                            max_results=15,
+                            max_results=30,
                         )
             else:
                 client = ImapIngestionClient(
@@ -212,7 +212,7 @@ async def sync_all_sources(
                     username=cfg["username"],
                     secret=cfg["password"],
                 )
-                raw_emails = client.fetch_unread_messages(limit=15)
+                raw_emails = client.fetch_unread_messages(limit=30)
 
             for msg in raw_emails:
                 raw_html = msg.get("body", "")
@@ -220,6 +220,7 @@ async def sync_all_sources(
                 sender = msg.get("sender", "")
                 message_id = msg.get("external_id")
                 matched_labels = msg.get("matched_labels", [])
+                email_received_at = msg.get("email_received_at")
 
                 # 1. Coba pecah sebagai email digest terlebih dahulu (LinkedIn, Generic, dll.)
                 digest_items = DigestSplitterService.split(
@@ -229,6 +230,7 @@ async def sync_all_sources(
                     message_id=message_id,
                 )
 
+                # Di dalam loop: for msg in raw_emails:
                 if digest_items:
                     for d_item in digest_items:
                         combined = (
@@ -242,6 +244,7 @@ async def sync_all_sources(
                             strict_label,
                         ):
                             continue
+                        d_item.setdefault("email_received_at", email_received_at)
                         d_item["normalized_data"]["source_channel"] = source.source_type
                         d_item["normalized_data"]["sender"] = sender
                         d_item["normalized_data"]["user_labels"] = matched_labels
@@ -254,8 +257,8 @@ async def sync_all_sources(
                     msg, source.source_type, include_kw, exclude_kw, strict_label
                 )
                 if parsed:
+                    parsed.setdefault("email_received_at", email_received_at)
                     items.append(parsed)
-
         total_fetched += len(items)
 
         for item in items:
@@ -282,6 +285,22 @@ async def sync_all_sources(
                 total_duplicates += 1
                 continue
 
+            posted_at_val = _parse_iso_utc(
+                item.get("posted_at") or norm_meta.get("posted_at")
+            )
+            email_received_at_val = _parse_iso_utc(
+                item.get("email_received_at") or norm_meta.get("email_received_at")
+            )
+
+            if exists:
+                # Backfill jika baris lama belum memiliki timestamp
+                if exists.posted_at is None and posted_at_val is not None:
+                    exists.posted_at = posted_at_val
+                if exists.email_received_at is None and email_received_at_val is not None:
+                    exists.email_received_at = email_received_at_val
+                total_duplicates += 1
+                continue
+
             db.add(
                 JobListing(
                     source_id=source.id,
@@ -295,6 +314,8 @@ async def sync_all_sources(
                     source_url=item["source_url"],
                     raw_description=item["raw_description"],
                     normalized_data=item["normalized_data"],
+                    posted_at=posted_at_val,
+                    email_received_at=email_received_at_val,
                     status="DISCOVERED",
                 )
             )
@@ -311,14 +332,28 @@ async def sync_all_sources(
     }
 
 
-def _parse_iso_utc(value: str | None) -> datetime | None:
-    if not value:
+def _parse_iso_utc(value: str | int | float | datetime | None) -> datetime | None:
+    if value is None or value == "":
         return None
-    try:
-        dt = datetime.fromisoformat(value.replace("Z", "+00:00"))
-        return dt if dt.tzinfo else dt.replace(tzinfo=timezone.utc)
-    except ValueError:
-        return None
+    if isinstance(value, datetime):
+        return value if value.tzinfo else value.replace(tzinfo=timezone.utc)
+    if isinstance(value, (int, float)):
+        ts = value / 1000.0 if value > 1e12 else float(value)
+        return datetime.fromtimestamp(ts, tz=timezone.utc)
+    if isinstance(value, str):
+        raw = value.strip()
+        if not raw:
+            return None
+        if raw.isdigit():
+            num = float(raw)
+            ts = num / 1000.0 if num > 1e12 else num
+            return datetime.fromtimestamp(ts, tz=timezone.utc)
+        try:
+            dt = datetime.fromisoformat(raw.replace("Z", "+00:00"))
+            return dt if dt.tzinfo else dt.replace(tzinfo=timezone.utc)
+        except ValueError:
+            return None
+    return None
 
 
 async def _try_acquire_linkedin_slot(

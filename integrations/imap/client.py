@@ -2,6 +2,8 @@ import email
 import imaplib
 import ssl
 from email.header import decode_header
+from datetime import timezone
+from email.utils import parsedate_to_datetime
 
 
 class ImapIngestionClient:
@@ -59,12 +61,21 @@ class ImapIngestionClient:
                 sender = self._decode_mime_header(msg.get("From", ""))
                 body = self._extract_text_body(msg)
 
+                raw_date = msg.get("Date")
+                email_received_at = None
+                if raw_date:
+                    try:
+                        email_received_at = parsedate_to_datetime(raw_date).astimezone(timezone.utc)
+                    except Exception:
+                        pass
+
                 messages.append(
                     {
                         "external_id": msg.get("Message-ID", num.decode()),
                         "subject": subject,
                         "sender": sender,
                         "body": body,
+                        "email_received_at": email_received_at,
                     }
                 )
         finally:

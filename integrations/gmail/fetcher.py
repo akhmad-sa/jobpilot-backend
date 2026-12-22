@@ -1,5 +1,6 @@
 import httpx
-
+from datetime import datetime, timezone
+from email.utils import parsedate_to_datetime
 
 class GmailFetcherService:
     @staticmethod
@@ -47,11 +48,23 @@ class GmailFetcherService:
                 msg_label_names = [id_to_name.get(lid, lid) for lid in data.get("labelIds", [])]
                 matched = [n for n in msg_label_names if n in (watch_labels or [])]
 
+                # Di dalam loop parsing pesan:
+                raw_date = msg_headers.get("date")
+                email_received_at = None
+                if raw_date:
+                    try:
+                        email_received_at = parsedate_to_datetime(raw_date).astimezone(timezone.utc)
+                    except Exception:
+                        pass
+                if not email_received_at and data.get("internalDate"):
+                    email_received_at = datetime.fromtimestamp(int(data["internalDate"]) / 1000, tz=timezone.utc)
+
                 results.append({
                     "external_id": data["id"],
                     "subject": msg_headers.get("subject", "(Tanpa Subjek)"),
                     "sender": msg_headers.get("from", ""),
                     "body": data.get("snippet", ""),
                     "matched_labels": matched,
+                    "email_received_at": email_received_at,
                 })
             return results

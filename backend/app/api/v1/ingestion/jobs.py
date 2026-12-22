@@ -131,7 +131,14 @@ async def list_discovered_jobs(
         )
         order_clauses.append(keyword_rank.asc())
 
-    order_clauses.append(JobListing.discovered_at.desc())
+    #order_clauses.append(JobListing.discovered_at.desc())
+    order_clauses.append(
+        func.coalesce(
+            JobListing.posted_at,
+            JobListing.email_received_at,
+            JobListing.discovered_at,
+        ).desc()
+    )
 
     stmt = (
         select(JobListing)
@@ -206,6 +213,8 @@ async def list_discovered_jobs(
                 "enrichment_status": (j.normalized_data or {}).get("enrichment_status"),
                 "user_labels": (j.normalized_data or {}).get("user_labels", []),
                 "status": j.status,
+                "posted_at": j.posted_at,
+                "email_received_at": j.email_received_at,
                 "discovered_at": j.discovered_at,
             }
             for j in items
